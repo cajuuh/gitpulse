@@ -75,7 +75,7 @@ function openMainWindow(): void {
     backgroundColor: '#1b1f27',
     title: 'gitpulse',
     webPreferences: {
-      preload: join(__dirname, 'preload.cjs'),
+      preload: join(app.getAppPath(), 'dist-electron/preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -86,7 +86,7 @@ function openMainWindow(): void {
   if (devUrl) {
     void mainWindow.loadURL(devUrl);
   } else {
-    void mainWindow.loadFile(join(__dirname, '../dist/index.html'));
+    void mainWindow.loadFile(join(app.getAppPath(), 'dist/index.html'));
   }
 
   // Destroy-on-close keeps idle RAM ~30-50MB while tray daemon keeps polling
