@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { GraphRow, MergeRequest } from '@gitpulse/core';
 
 const LANE_COLORS = ['#38bdf8', '#4ade80', '#fbbf24', '#f472b6', '#a78bfa', '#fb7185'];
-const ROW_HEIGHT = 30;
-const LANE_WIDTH = 16;
-const PAD_LEFT = 14;
+const ROW_HEIGHT = 36;
+const LANE_WIDTH = 24;
+const PAD_LEFT = 18;
+const AVATAR_RADIUS = 10;
 
 interface CommitGraphProps {
   rows: GraphRow[];
@@ -23,6 +24,13 @@ function formatTime(ts: number): string {
   return `${Math.floor(diff / 86400)}d`;
 }
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
 export const CommitGraph: React.FC<CommitGraphProps> = ({
   rows,
   selectedHash,
@@ -30,11 +38,13 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
   mergeRequests,
   onSelectMR,
 }) => {
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
+
   const maxLanes = useMemo(
     () => Math.max(1, ...rows.map((r) => Math.max(r.lane, ...r.edges.map((e) => e.toLane)) + 1)),
     [rows],
   );
-  const svgWidth = PAD_LEFT + maxLanes * LANE_WIDTH + 10;
+  const svgWidth = PAD_LEFT + maxLanes * LANE_WIDTH + 12;
   const svgHeight = rows.length * ROW_HEIGHT;
 
   const mrByBranch = useMemo(() => {
@@ -60,6 +70,18 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
         height={svgHeight}
         style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}
       >
+        <defs>
+          {rows.map((row) => {
+            const cx = PAD_LEFT + row.lane * LANE_WIDTH;
+            const cy = row.row * ROW_HEIGHT + ROW_HEIGHT / 2;
+            return (
+              <clipPath key={`clip-${row.commit.hash}`} id={`avatar-clip-${row.commit.hash}`}>
+                <circle cx={cx} cy={cy} r={AVATAR_RADIUS - 1} />
+              </clipPath>
+            );
+          })}
+        </defs>
+
         {rows.map((row) =>
           row.edges.map((edge, idx) => {
             const x1 = PAD_LEFT + edge.fromLane * LANE_WIDTH;
@@ -98,16 +120,45 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
           const cx = PAD_LEFT + row.lane * LANE_WIDTH;
           const cy = row.row * ROW_HEIGHT + ROW_HEIGHT / 2;
           const color = LANE_COLORS[row.colorIndex % LANE_COLORS.length];
+          const avatarUrl = row.commit.authorAvatarUrl;
+          const showImage = Boolean(avatarUrl && !failedAvatars[row.commit.hash]);
+
           return (
-            <circle
-              key={row.commit.hash}
-              cx={cx}
-              cy={cy}
-              r={4.5}
-              fill={color}
-              stroke="#1b1f27"
-              strokeWidth={1.8}
-            />
+            <g key={row.commit.hash}>
+              <circle
+                cx={cx}
+                cy={cy}
+                r={AVATAR_RADIUS}
+                fill="#222732"
+                stroke={color}
+                strokeWidth={2}
+              />
+              <text
+                x={cx}
+                y={cy + 3}
+                textAnchor="middle"
+                fontSize={8.5}
+                fontWeight={700}
+                fill={color}
+                fontFamily="Inter, sans-serif"
+              >
+                {getInitials(row.commit.authorName)}
+              </text>
+              {showImage && (
+                <image
+                  href={avatarUrl}
+                  x={cx - (AVATAR_RADIUS - 1)}
+                  y={cy - (AVATAR_RADIUS - 1)}
+                  width={(AVATAR_RADIUS - 1) * 2}
+                  height={(AVATAR_RADIUS - 1) * 2}
+                  clipPath={`url(#avatar-clip-${row.commit.hash})`}
+                  preserveAspectRatio="xMidYMid slice"
+                  onError={() =>
+                    setFailedAvatars((prev) => ({ ...prev, [row.commit.hash]: true }))
+                  }
+                />
+              )}
+            </g>
           );
         })}
       </svg>

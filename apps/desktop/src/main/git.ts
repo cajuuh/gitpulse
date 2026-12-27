@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
 import { buildCommitGraph, type CommitNode, type GraphRow } from '@gitpulse/core';
@@ -104,11 +105,14 @@ export async function getRepoSnapshot(repoPath: string, commitLimit = 200): Prom
     .filter(Boolean)
     .map((rec) => {
       const [hash, parentsRaw, authorName, authorEmail, tsRaw, refsRaw, message] = rec.split('\0');
+      const email = (authorEmail ?? '').trim().toLowerCase();
+      const gravatarHash = email ? createHash('md5').update(email).digest('hex') : '';
       return {
         hash: hash ?? '',
         parents: parentsRaw ? parentsRaw.split(' ').filter(Boolean) : [],
         authorName: authorName ?? '',
         authorEmail: authorEmail ?? '',
+        authorAvatarUrl: gravatarHash ? `https://www.gravatar.com/avatar/${gravatarHash}?s=48&d=404` : undefined,
         timestamp: Number(tsRaw ?? 0),
         refs: refsRaw
           ? refsRaw

@@ -92,6 +92,7 @@ export interface CommitNode {
   parents: string[];
   authorName: string;
   authorEmail: string;
+  authorAvatarUrl?: string;
   timestamp: number;
   refs: string[];
   message: string;
