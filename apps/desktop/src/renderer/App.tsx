@@ -5,14 +5,20 @@ import {
   FolderOpen,
   GitBranch,
   GitPullRequest,
+  KeyRound,
+  Moon,
+  PanelLeft,
+  PanelRight,
   RefreshCw,
   Settings,
+  Sun,
   Upload,
   Download,
 } from 'lucide-react';
-import type { AccountConfig, GraphRow, MergeRequest, NotificationEvent } from '@gitpulse/core';
+import { getTheme, type AccountConfig, type GraphRow, type MergeRequest, type NotificationEvent } from '@gitpulse/core';
 import type { RepoSnapshot } from '../main/git.js';
 import type { AppConfig } from '../main/store.js';
+import { applyDesktopTheme, resolveDesktopTheme } from './theme.js';
 import { CommitGraph } from './components/CommitGraph.js';
 import { Sidebar } from './components/Sidebar.js';
 import { RightInspector } from './components/RightInspector.js';
@@ -23,6 +29,9 @@ export const App: React.FC = () => {
     repos: [],
     pollIntervalSec: 60,
     destroyOnClose: true,
+    themeMode: 'system',
+    darkTheme: 'dark-magic',
+    lightTheme: 'dark-magic-light',
   });
   const [accounts, setAccounts] = useState<AccountConfig[]>([]);
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
@@ -36,14 +45,91 @@ export const App: React.FC = () => {
   const [showCreateMR, setShowCreateMR] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
-  const [statusBanner, setStatusBanner] = useState('');
+  const [statusBanner, setStatusBanner] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+
+  // Collapsible / resizable drawer layout state
+  const [isDrawerMode, setIsDrawerMode] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 960 : false,
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    const saved = localStorage.getItem('gitpulse.sidebarOpen');
+    if (saved !== null) return saved === 'true';
+    return typeof window !== 'undefined' ? window.innerWidth > 960 : true;
+  });
+  const [inspectorOpen, setInspectorOpen] = useState(() => {
+    const saved = localStorage.getItem('gitpulse.inspectorOpen');
+    if (saved !== null) return saved === 'true';
+    return typeof window !== 'undefined' ? window.innerWidth > 960 : true;
+  });
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const n = Number(localStorage.getItem('gitpulse.sidebarWidth'));
+    return Number.isFinite(n) && n >= 160 && n <= 380 ? n : 236;
+  });
+  const [inspectorWidth, setInspectorWidth] = useState(() => {
+    const n = Number(localStorage.getItem('gitpulse.inspectorWidth'));
+    return Number.isFinite(n) && n >= 280 && n <= 560 ? n : 390;
+  });
+  const [resizingPane, setResizingPane] = useState<'left' | 'right' | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      const narrow = window.innerWidth <= 960;
+      setIsDrawerMode(narrow);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem('gitpulse.sidebarOpen', String(sidebarOpen));
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    localStorage.setItem('gitpulse.inspectorOpen', String(inspectorOpen));
+  }, [inspectorOpen]);
+
+  useEffect(() => {
+    if (!resizingPane) return;
+    const onMouseMove = (e: MouseEvent) => {
+      if (resizingPane === 'left') {
+        const next = Math.min(380, Math.max(160, e.clientX));
+        setSidebarWidth(next);
+        localStorage.setItem('gitpulse.sidebarWidth', String(next));
+      } else {
+        const next = Math.min(560, Math.max(280, window.innerWidth - e.clientX));
+        setInspectorWidth(next);
+        localStorage.setItem('gitpulse.inspectorWidth', String(next));
+      }
+    };
+    const onMouseUp = () => setResizingPane(null);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [resizingPane]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setInspectorOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const loadRepo = useCallback(async (repoPath: string) => {
     try {
       const snap = await window.gitpulse.getRepoSnapshot(repoPath);
       setRepo(snap);
     } catch (err) {
-      setStatusBanner(err instanceof Error ? err.message : String(err));
+      setStatusBanner({ type: 'error', text: err instanceof Error ? err.message : String(err) });
     }
   }, []);
 
@@ -67,6 +153,39 @@ export const App: React.FC = () => {
       setNotifications(data.notifications);
     });
   }, [loadRepo]);
+
+  const activeThemeId = resolveDesktopTheme({
+    mode: config.themeMode,
+    darkTheme: config.darkTheme,
+    lightTheme: config.lightTheme,
+  });
+  const activeTheme = getTheme(activeThemeId);
+
+  useEffect(() => {
+    applyDesktopTheme(activeThemeId);
+  }, [activeThemeId]);
+
+  useEffect(() => {
+    if (config.themeMode !== 'system' && config.themeMode !== undefined) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => {
+      applyDesktopTheme(
+        resolveDesktopTheme({
+          mode: config.themeMode,
+          darkTheme: config.darkTheme,
+          lightTheme: config.lightTheme,
+        }),
+      );
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [config.themeMode, config.darkTheme, config.lightTheme]);
+
+  const handleToggleThemeBase = async () => {
+    const nextMode = activeTheme.base === 'dark' ? 'light' : 'dark';
+    const nextCfg = await window.gitpulse.setConfig({ ...config, themeMode: nextMode });
+    setConfig(nextCfg);
+  };
 
   const handleOpenRepo = async () => {
     const picked = await window.gitpulse.pickRepo();
@@ -92,10 +211,31 @@ export const App: React.FC = () => {
       {/* Top GitKraken-style Toolbar */}
       <header className="toolbar">
         <div className="toolbar-group">
-          <strong style={{ color: 'var(--accent)', marginRight: 6, fontSize: 14 }}>⚡ gitpulse</strong>
+          <button
+            className={`btn btn-icon ${sidebarOpen ? 'btn-primary' : ''}`}
+            onClick={() => setSidebarOpen((v) => !v)}
+            title="Toggle Left Sidebar (Ctrl/Cmd+B)"
+          >
+            <PanelLeft size={14} />
+          </button>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              marginRight: 4,
+              fontWeight: 700,
+              fontSize: 13.5,
+              letterSpacing: '-0.01em',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <span style={{ color: 'var(--accent)' }}>⚡</span>
+            <span>gitpulse</span>
+          </div>
           <select
             className="select"
-            style={{ width: 190 }}
+            style={{ width: 170, height: 28, padding: '2px 8px', fontSize: 12 }}
             value={repo?.path ?? ''}
             onChange={(e) => {
               const p = e.target.value;
@@ -111,12 +251,12 @@ export const App: React.FC = () => {
               </option>
             ))}
           </select>
-          <button className="btn" onClick={() => void handleOpenRepo()} title="Open Local Repo">
-            <FolderOpen size={13} /> Open
+          <button className="btn btn-icon" onClick={() => void handleOpenRepo()} title="Open Local Repo">
+            <FolderOpen size={13} />
           </button>
-        </div>
 
-        <div className="toolbar-group">
+          <span className="toolbar-divider" />
+
           <button
             className="btn"
             disabled={!repo}
@@ -145,7 +285,7 @@ export const App: React.FC = () => {
             <Archive size={13} /> Stash
           </button>
           <button
-            className="btn btn-primary"
+            className="btn btn-cta-primary"
             disabled={accounts.length === 0}
             onClick={() => setShowCreateMR(true)}
           >
@@ -155,34 +295,120 @@ export const App: React.FC = () => {
 
         <div className="toolbar-group">
           <button
-            className="btn"
+            className="btn btn-icon"
+            onClick={() => void handleToggleThemeBase()}
+            title={`Switch to ${activeTheme.base === 'dark' ? 'Light' : 'Dark'} theme (${activeTheme.label})`}
+          >
+            {activeTheme.base === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+          <button
+            className="btn btn-icon"
             onClick={() => {
               if (repo) void loadRepo(repo.path);
               void window.gitpulse.pollMRsNow();
             }}
             title="Refresh Repo & Poll MRs"
           >
-            <RefreshCw size={13} />
+            <RefreshCw size={14} />
           </button>
-          <button className="btn" onClick={() => setShowNotifications(true)}>
-            <Bell size={13} />
-            {unreadCount > 0 && <span className="badge badge-ready">{unreadCount}</span>}
+          <button
+            className="btn btn-icon"
+            onClick={() => setShowNotifications(true)}
+            title="Notifications"
+          >
+            <Bell size={14} />
+            {unreadCount > 0 && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: -4,
+                  right: -4,
+                  minWidth: 15,
+                  height: 15,
+                  padding: '0 4px',
+                  borderRadius: 99,
+                  background: 'var(--green)',
+                  color: 'hsl(var(--primary-foreground))',
+                  fontSize: 9.5,
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  lineHeight: 1,
+                }}
+              >
+                {unreadCount}
+              </span>
+            )}
           </button>
-          <button className="btn" onClick={() => setShowSettings(true)}>
-            <Settings size={13} />
+          <button
+            className="btn btn-icon"
+            onClick={() => setShowSettings(true)}
+            title={
+              accounts.length > 0
+                ? `Settings (${accounts.length} active PAT${accounts.length === 1 ? '' : 's'})`
+                : 'Settings (No PAT configured)'
+            }
+          >
+            <Settings size={14} />
+            <span
+              style={{
+                position: 'absolute',
+                top: 4,
+                right: 4,
+                width: 6,
+                height: 6,
+                borderRadius: 99,
+                background: accounts.length > 0 ? 'var(--green)' : 'var(--amber)',
+              }}
+            />
+          </button>
+          <button
+            className={`btn btn-icon ${inspectorOpen ? 'btn-primary' : ''}`}
+            onClick={() => setInspectorOpen((v) => !v)}
+            title="Toggle Inspector Drawer (Ctrl/Cmd+J)"
+          >
+            <PanelRight size={14} />
           </button>
         </div>
       </header>
 
       {statusBanner && (
-        <div style={{ padding: '4px 12px', background: '#7f1d1d', fontSize: 12 }}>
-          {statusBanner}
+        <div
+          style={{
+            padding: '4px 12px',
+            background:
+              statusBanner.type === 'error'
+                ? 'hsl(var(--danger) / 0.16)'
+                : 'hsl(var(--success) / 0.16)',
+            color: statusBanner.type === 'error' ? 'var(--red)' : 'var(--green)',
+            borderBottom: `1px solid ${
+              statusBanner.type === 'error'
+                ? 'hsl(var(--danger) / 0.35)'
+                : 'hsl(var(--success) / 0.35)'
+            }`,
+            fontSize: 12,
+          }}
+        >
+          {statusBanner.text}
         </div>
       )}
 
-      {/* 3-Pane Workspace */}
+      {/* 3-Pane Workspace with Collapsible / Resizable Drawers */}
       <main className="workspace">
+        {isDrawerMode && (sidebarOpen || inspectorOpen) && (
+          <div
+            className="drawer-backdrop"
+            onClick={() => {
+              setSidebarOpen(false);
+              setInspectorOpen(false);
+            }}
+          />
+        )}
+
         <Sidebar
+          className={`${isDrawerMode ? 'is-drawer' : ''} ${!sidebarOpen ? 'collapsed' : ''}`}
+          style={!isDrawerMode && sidebarOpen ? { width: sidebarWidth } : undefined}
           repo={repo}
           mergeRequests={mergeRequests}
           selectedMRKey={inspectorMode === 'mr' ? selectedMR?.key ?? null : null}
@@ -192,9 +418,27 @@ export const App: React.FC = () => {
           onSelectMR={(mr) => {
             setSelectedMR(mr);
             setInspectorMode('mr');
+            if (isDrawerMode) {
+              setSidebarOpen(false);
+              setInspectorOpen(true);
+            }
           }}
-          onShowWorkingTree={() => setInspectorMode('working')}
+          onShowWorkingTree={() => {
+            setInspectorMode('working');
+            if (isDrawerMode) {
+              setSidebarOpen(false);
+              setInspectorOpen(true);
+            }
+          }}
         />
+
+        {!isDrawerMode && sidebarOpen && (
+          <div
+            className={`pane-resizer ${resizingPane === 'left' ? 'resizing' : ''}`}
+            onMouseDown={() => setResizingPane('left')}
+            title="Drag to resize sidebar"
+          />
+        )}
 
         <section className="graph-pane">
           <CommitGraph
@@ -203,20 +447,37 @@ export const App: React.FC = () => {
             onSelectCommit={(row) => {
               setSelectedCommit(row);
               setInspectorMode('commit');
+              if (isDrawerMode) setInspectorOpen(true);
             }}
             mergeRequests={mergeRequests}
             onSelectMR={(mr) => {
               setSelectedMR(mr);
               setInspectorMode('mr');
+              if (isDrawerMode) setInspectorOpen(true);
             }}
           />
         </section>
 
+        {!isDrawerMode && inspectorOpen && (
+          <div
+            className={`pane-resizer ${resizingPane === 'right' ? 'resizing' : ''}`}
+            onMouseDown={() => setResizingPane('right')}
+            title="Drag to resize inspector"
+          />
+        )}
+
         <RightInspector
+          className={`${isDrawerMode ? 'is-drawer' : ''} ${!inspectorOpen ? 'collapsed' : ''}`}
+          style={!isDrawerMode && inspectorOpen ? { width: inspectorWidth } : undefined}
           mode={inspectorMode}
           repo={repo}
           selectedCommit={selectedCommit}
           selectedMR={selectedMR}
+          mergeRequests={mergeRequests}
+          onSelectMR={(mr) => {
+            setSelectedMR(mr);
+            setInspectorMode('mr');
+          }}
           onRefreshRepo={() => repo && void loadRepo(repo.path)}
           onMRUpdated={(updated) => {
             setSelectedMR(updated);
@@ -247,6 +508,16 @@ export const App: React.FC = () => {
             const savedCfg = await window.gitpulse.setConfig(nextConfig);
             setAccounts(savedAccs);
             setConfig(savedCfg);
+            if (savedAccs.length > 0) {
+              setStatusBanner({
+                type: 'success',
+                text: `PAT saved (${savedAccs.length} active account${savedAccs.length === 1 ? '' : 's'}) — polling MRs...`,
+              });
+              void window.gitpulse.pollMRsNow();
+            } else {
+              setStatusBanner({ type: 'success', text: 'Settings saved (no active PATs).' });
+            }
+            window.setTimeout(() => setStatusBanner((cur) => (cur?.type === 'success' ? null : cur)), 4000);
           }}
           onClose={() => setShowSettings(false)}
         />
@@ -290,9 +561,26 @@ export const App: React.FC = () => {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <span>{repo ? `${repo.statusFiles.length} changes` : ''}</span>
+          <span
+            onClick={() => setShowSettings(true)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              cursor: 'pointer',
+              color: accounts.length > 0 ? 'var(--green)' : 'var(--amber)',
+            }}
+            title="Click to manage Personal Access Tokens"
+          >
+            <KeyRound size={11} />
+            {accounts.length > 0
+              ? `${accounts.length} PAT active`
+              : 'No PAT configured'}
+          </span>
           <span style={{ color: 'var(--green)' }}>
             {mergeRequests.filter((m) => m.readyToMerge).length} ready to merge
           </span>
+          <span style={{ color: 'var(--text-secondary)' }}>{activeTheme.label}</span>
         </div>
       </footer>
     </div>

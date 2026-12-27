@@ -26,6 +26,157 @@ if (process.platform === 'linux') {
 const notificationEngine = new NotificationEngine();
 let cachedMergeRequests: MergeRequest[] = [];
 let notificationHistory: NotificationEvent[] = [];
+const avatarCache = new Map<string, string | null>();
+const accountUserCache = new Map<string, { emails: string[]; names: string[]; avatarUrl: string } | null>();
+
+async function getAccountProfile(acc: AccountConfig) {
+  if (accountUserCache.has(acc.id)) return accountUserCache.get(acc.id) ?? null;
+  const base = acc.baseUrl.replace(/\/+$/, '');
+  try {
+    if (acc.provider === 'gitlab') {
+      const res = await fetch(`${base}/api/v4/user`, {
+        headers: { 'PRIVATE-TOKEN': acc.token },
+        signal: AbortSignal.timeout(2500),
+      });
+      if (res.ok) {
+        const u = (await res.json()) as {
+          username?: string;
+          name?: string;
+          email?: string;
+          public_email?: string;
+          commit_email?: string;
+          avatar_url?: string;
+        };
+        if (u.avatar_url) {
+          const profile = {
+            emails: [u.email, u.public_email, u.commit_email]
+              .filter((v): v is string => Boolean(v))
+              .map((v) => v.trim().toLowerCase()),
+            names: [u.name, u.username]
+              .filter((v): v is string => Boolean(v))
+              .map((v) => v.trim().toLowerCase()),
+            avatarUrl: u.avatar_url,
+          };
+          accountUserCache.set(acc.id, profile);
+          return profile;
+        }
+      }
+    } else if (acc.provider === 'github') {
+      const apiBase = base.includes('api.github.com') ? base : `${base}/api/v3`;
+      const res = await fetch(`${apiBase}/user`, {
+        headers: {
+          Authorization: `Bearer ${acc.token}`,
+          Accept: 'application/vnd.github+json',
+        },
+        signal: AbortSignal.timeout(2500),
+      });
+      if (res.ok) {
+        const u = (await res.json()) as {
+          login?: string;
+          name?: string;
+          email?: string;
+          avatar_url?: string;
+        };
+        if (u.avatar_url) {
+          const profile = {
+            emails: [u.email]
+              .filter((v): v is string => Boolean(v))
+              .map((v) => v.trim().toLowerCase()),
+            names: [u.name, u.login]
+              .filter((v): v is string => Boolean(v))
+              .map((v) => v.trim().toLowerCase()),
+            avatarUrl: u.avatar_url,
+          };
+          accountUserCache.set(acc.id, profile);
+          return profile;
+        }
+      }
+    }
+  } catch {
+    // Ignore network/timeout errors
+  }
+  accountUserCache.set(acc.id, null);
+  return null;
+}
+
+async function resolveProviderAvatar(
+  email: string,
+  authorName: string,
+  accounts: AccountConfig[],
+): Promise<string | null> {
+  const key = email.trim().toLowerCase();
+  const nameKey = authorName.trim().toLowerCase();
+  const cacheKey = `${key}|${nameKey}`;
+  if (!key && !nameKey) return null;
+  if (avatarCache.has(cacheKey)) return avatarCache.get(cacheKey) ?? null;
+
+  const ghNoreply = key.match(/^(?:(\d+)\+)?([^@]+)@users\.noreply\.github\.com$/);
+  if (ghNoreply) {
+    const url = ghNoreply[1]
+      ? `https://avatars.githubusercontent.com/u/${ghNoreply[1]}?s=48`
+      : `https://avatars.githubusercontent.com/${ghNoreply[2]}?s=48`;
+    avatarCache.set(cacheKey, url);
+    return url;
+  }
+
+  for (const acc of accounts) {
+    const profile = await getAccountProfile(acc);
+    if (
+      profile &&
+      ((key && profile.emails.includes(key)) || (nameKey && profile.names.includes(nameKey)))
+    ) {
+      avatarCache.set(cacheKey, profile.avatarUrl);
+      return profile.avatarUrl;
+    }
+
+    const base = acc.baseUrl.replace(/\/+$/, '');
+    try {
+      if (acc.provider === 'gitlab') {
+        const searchTerm = key || nameKey;
+        const usersRes = await fetch(
+          `${base}/api/v4/users?search=${encodeURIComponent(searchTerm)}`,
+          {
+            headers: { 'PRIVATE-TOKEN': acc.token },
+            signal: AbortSignal.timeout(2500),
+          },
+        );
+        if (usersRes.ok) {
+          const users = (await usersRes.json()) as Array<{ avatar_url?: string }>;
+          const url = users[0]?.avatar_url;
+          if (url && !url.includes('gravatar.com')) {
+            avatarCache.set(cacheKey, url);
+            return url;
+          }
+        }
+      } else if (acc.provider === 'github' && key) {
+        const apiBase = base.includes('api.github.com') ? base : `${base}/api/v3`;
+        const res = await fetch(
+          `${apiBase}/search/users?q=${encodeURIComponent(key)}+in:email`,
+          {
+            headers: {
+              Authorization: `Bearer ${acc.token}`,
+              Accept: 'application/vnd.github+json',
+            },
+            signal: AbortSignal.timeout(2500),
+          },
+        );
+        if (res.ok) {
+          const data = (await res.json()) as { items?: Array<{ avatar_url?: string }> };
+          const url = data.items?.[0]?.avatar_url;
+          if (url) {
+            avatarCache.set(cacheKey, url);
+            return url;
+          }
+        }
+      }
+    } catch {
+      // Ignore network/timeout errors and fall through to next account or Gravatar
+    }
+  }
+
+  avatarCache.set(cacheKey, null);
+  return null;
+}
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -115,15 +266,21 @@ async function pollAllAccounts(): Promise<void> {
   for (const account of accounts) {
     try {
       const provider = createProvider(account);
-      const [created, reviewReq] = await Promise.all([
+      const [created, reviewReq, mergedCreated] = await Promise.all([
         provider.listMergeRequests({ scope: 'created_by_me', state: 'opened' }),
         provider.listMergeRequests({ scope: 'assigned_to_me', state: 'opened' }),
+        provider.listMergeRequests({ scope: 'created_by_me', state: 'merged' }).catch(() => []),
       ]);
-      const mergedMap = new Map<string, MergeRequest>();
-      for (const mr of [...created, ...reviewReq]) mergedMap.set(mr.key, mr);
+      const openedMap = new Map<string, MergeRequest>();
+      for (const mr of [...created, ...reviewReq]) openedMap.set(mr.key, mr);
+
+      const mergedMap = new Map<string, MergeRequest>(openedMap);
+      for (const mr of mergedCreated) {
+        if (!mergedMap.has(mr.key)) mergedMap.set(mr.key, mr);
+      }
       allMRs.push(...mergedMap.values());
 
-      const events = notificationEngine.diff(Array.from(mergedMap.values()), {
+      const events = notificationEngine.diff(Array.from(openedMap.values()), {
         currentUsername: account.username,
       });
       for (const ev of events) {
@@ -180,6 +337,8 @@ function registerIpc(): void {
         }
       }),
     );
+    avatarCache.clear();
+    accountUserCache.clear();
     saveAccounts(enriched);
     void pollAllAccounts();
     return enriched;
@@ -189,7 +348,34 @@ function registerIpc(): void {
     const res = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     return res.canceled ? null : res.filePaths[0];
   });
-  ipcMain.handle('repo:snapshot', (_e, repoPath: string) => git.getRepoSnapshot(repoPath));
+  ipcMain.handle('repo:snapshot', async (_e, repoPath: string) => {
+    const snap = await git.getRepoSnapshot(repoPath);
+    const accounts = loadAccounts();
+    const uniqueAuthors = new Map<string, { email: string; name: string }>();
+    for (const r of snap.graphRows) {
+      const email = r.commit.authorEmail.trim().toLowerCase();
+      const name = r.commit.authorName.trim();
+      const k = `${email}|${name.toLowerCase()}`;
+      if ((email || name) && !uniqueAuthors.has(k)) {
+        uniqueAuthors.set(k, { email, name });
+      }
+    }
+    const resolved = new Map<string, string>();
+    await Promise.all(
+      Array.from(uniqueAuthors.entries()).map(async ([k, author]) => {
+        const url = await resolveProviderAvatar(author.email, author.name, accounts);
+        if (url) resolved.set(k, url);
+      }),
+    );
+    if (resolved.size > 0) {
+      for (const row of snap.graphRows) {
+        const k = `${row.commit.authorEmail.trim().toLowerCase()}|${row.commit.authorName.trim().toLowerCase()}`;
+        const url = resolved.get(k);
+        if (url) row.commit.authorAvatarUrl = url;
+      }
+    }
+    return snap;
+  });
   ipcMain.handle('repo:diff', (_e, repoPath: string, filePath: string, staged: boolean) =>
     git.getFileDiff(repoPath, filePath, staged),
   );

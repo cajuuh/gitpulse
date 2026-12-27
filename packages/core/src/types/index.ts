@@ -43,6 +43,8 @@ export interface MergeRequest {
   draft: boolean;
   sourceBranch: string;
   targetBranch: string;
+  headSha?: string;
+  mergeCommitSha?: string;
   webUrl: string;
   author: ProviderUser;
   reviewers: MergeRequestReviewer[];

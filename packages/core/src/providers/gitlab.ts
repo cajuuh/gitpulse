@@ -29,6 +29,9 @@ interface GitLabMRRaw {
   work_in_progress?: boolean;
   source_branch: string;
   target_branch: string;
+  sha?: string;
+  merge_commit_sha?: string | null;
+  squash_commit_sha?: string | null;
   web_url: string;
   author: GitLabUserRaw;
   reviewers?: GitLabUserRaw[];
@@ -162,6 +165,8 @@ export class GitLabProvider implements GitProvider {
       draft,
       sourceBranch: raw.source_branch,
       targetBranch: raw.target_branch,
+      headSha: raw.sha,
+      mergeCommitSha: raw.merge_commit_sha ?? raw.squash_commit_sha ?? undefined,
       webUrl: raw.web_url,
       author: mapUser(raw.author),
       reviewers,
