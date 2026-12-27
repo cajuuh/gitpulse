@@ -268,6 +268,33 @@ export const App: React.FC = () => {
           onClose={() => setShowNotifications(false)}
         />
       )}
+
+      {/* gitmoire-style bottom status bar */}
+      <footer
+        className="mono"
+        style={{
+          height: 24,
+          background: 'var(--bg-panel)',
+          borderTop: '1px solid var(--border-subtle)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 12px',
+          fontSize: 11,
+          color: 'var(--text-muted)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span style={{ color: 'var(--accent)' }}>⎇ {repo?.currentBranch ?? 'no-branch'}</span>
+          <span>{repo?.path ?? 'No repository open'}</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span>{repo ? `${repo.statusFiles.length} changes` : ''}</span>
+          <span style={{ color: 'var(--green)' }}>
+            {mergeRequests.filter((m) => m.readyToMerge).length} ready to merge
+          </span>
+        </div>
+      </footer>
     </div>
   );
 };

@@ -25,7 +25,8 @@ function formatTime(ts: number): string {
 }
 
 function getInitials(name: string): string {
-  const parts = name
+  const withoutDomain = name.includes('@') ? name.split('@')[0] : name;
+  const parts = withoutDomain
     .trim()
     .split(/[\s._-]+/)
     .filter(Boolean);
@@ -81,7 +82,35 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
   }
 
   return (
-    <div style={{ position: 'relative', minHeight: svgHeight }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      {/* gitmoire-style table column header */}
+      <div
+        style={{
+          height: 28,
+          display: 'flex',
+          alignItems: 'center',
+          paddingLeft: svgWidth + 6,
+          paddingRight: 12,
+          gap: 8,
+          background: 'var(--bg-panel)',
+          borderBottom: '1px solid var(--border-subtle)',
+          fontSize: 10.5,
+          fontWeight: 700,
+          textTransform: 'uppercase',
+          letterSpacing: '0.07em',
+          color: 'var(--text-muted)',
+          position: 'sticky',
+          top: 0,
+          zIndex: 5,
+        }}
+      >
+        <span style={{ flex: 1 }}>Commit / Refs</span>
+        <span className="mono" style={{ width: 58 }}>SHA</span>
+        <span style={{ width: 140 }}>Author</span>
+        <span style={{ width: 38, textAlign: 'right' }}>Age</span>
+      </div>
+
+      <div style={{ position: 'relative', minHeight: svgHeight, flex: 1 }}>
       <svg
         width={svgWidth}
         height={svgHeight}
@@ -253,11 +282,20 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
             </span>
             <span
               className="mono"
-              style={{ color: 'var(--text-muted)', fontSize: 11, whiteSpace: 'nowrap' }}
+              style={{ color: 'var(--text-muted)', fontSize: 11, width: 58, whiteSpace: 'nowrap' }}
             >
               {row.commit.hash.slice(0, 7)}
             </span>
-            <span style={{ color: 'var(--text-secondary)', fontSize: 11.5, whiteSpace: 'nowrap' }}>
+            <span
+              style={{
+                color: 'var(--text-secondary)',
+                fontSize: 11.5,
+                width: 140,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
               {row.commit.authorName}
             </span>
             <span
@@ -269,6 +307,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
           </div>
         );
       })}
+      </div>
     </div>
   );
 };

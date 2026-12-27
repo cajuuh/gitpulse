@@ -16,6 +16,9 @@ let tray: Tray | null = null;
 let isQuitting = false;
 let pollTimer: NodeJS.Timeout | null = null;
 
+// Suppress noisy Chromium Linux dbus/vsync stderr logs
+app.commandLine.appendSwitch('log-level', '3');
+
 const notificationEngine = new NotificationEngine();
 let cachedMergeRequests: MergeRequest[] = [];
 let notificationHistory: NotificationEvent[] = [];
