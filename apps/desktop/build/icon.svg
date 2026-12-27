@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg-5" cx="50%" cy="50%" r="60%">
+      <stop offset="0%" stop-color="#181828" />
+      <stop offset="100%" stop-color="#0f0f17" />
+    </radialGradient>
+    <linearGradient id="upper-branch-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d2a3f8" />
+      <stop offset="100%" stop-color="#8bbef6" />
+    </linearGradient>
+    <linearGradient id="lower-branch-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#6cc5f5" />
+      <stop offset="100%" stop-color="#8bbef6" />
+    </linearGradient>
+    <linearGradient id="pulse-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6cc5f5" />
+      <stop offset="55%" stop-color="#a5aaf7" />
+      <stop offset="100%" stop-color="#d2a3f8" />
+    </linearGradient>
+    <filter id="phosphor-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Rounded-Square App Icon Canvas -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg-5)" stroke="#252538" stroke-width="4" />
+
+  <!-- Subtle Oscilloscope Grid -->
+  <g stroke="#1b1b2c" stroke-width="1.5" opacity="0.85">
+    <line x1="86" y1="86" x2="86" y2="426" />
+    <line x1="171" y1="86" x2="171" y2="426" />
+    <line x1="256" y1="86" x2="256" y2="426" />
+    <line x1="341" y1="86" x2="341" y2="426" />
+    <line x1="426" y1="86" x2="426" y2="426" />
+
+    <line x1="86" y1="86" x2="426" y2="86" />
+    <line x1="86" y1="171" x2="426" y2="171" />
+    <line x1="86" y1="256" x2="426" y2="256" />
+    <line x1="86" y1="341" x2="426" y2="341" />
+    <line x1="86" y1="426" x2="426" y2="426" />
+  </g>
+
+  <!-- Glowing Foreground Symbol -->
+  <g filter="url(#phosphor-glow)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Upper Branch (Violet -> Cyan) -->
+    <path d="M 74 166 L 118 166" stroke="#d2a3f8" stroke-width="14" />
+    <path d="M 162 166 C 212 166, 206 256, 234 256" stroke="url(#upper-branch-grad)" stroke-width="14" />
+
+    <!-- Lower Branch (Cyan) -->
+    <path d="M 74 346 L 118 346" stroke="#6cc5f5" stroke-width="14" />
+    <path d="M 162 346 C 212 346, 206 256, 234 256" stroke="url(#lower-branch-grad)" stroke-width="14" />
+
+    <!-- AM Electric Pulse Exiting Merge Node -->
+    <path
+      d="M 278 256 L 298 256 L 322 158 L 346 354 L 372 220 L 392 288 L 408 256 L 438 256"
+      stroke="url(#pulse-grad)"
+      stroke-width="14"
+    />
+
+    <!-- 3 Clean Commit Nodes (No overlap with spike) -->
+    <circle cx="140" cy="166" r="22" fill="#0f0f17" stroke="#d2a3f8" stroke-width="14" />
+    <circle cx="140" cy="346" r="22" fill="#0f0f17" stroke="#6cc5f5" stroke-width="14" />
+    <circle cx="256" cy="256" r="22" fill="#0f0f17" stroke="#85bdf6" stroke-width="14" />
+    <circle cx="256" cy="256" r="8" fill="#6cc5f5" stroke="none" />
+  </g>
+</svg>

@@ -186,12 +186,29 @@ if (!gotLock) {
 }
 
 function createTrayIcon() {
-  // 16x16 crisp SVG data URL for system tray
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
-    <circle cx="8" cy="8" r="7" fill="#1b1f27" stroke="#38bdf8" stroke-width="1.5"/>
-    <path d="M4.5 9L7 6.5L9 9.5L11.5 5" fill="none" stroke="#4ade80" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>`;
-  return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
+  const isMac = process.platform === 'darwin';
+  // Crisp Option 5 (Merged Fork AM Pulse) tray icon: template monochrome on macOS, dark-magic phosphor on Linux
+  const upperColor = isMac ? '#000000' : '#d2a3f8';
+  const lowerColor = isMac ? '#000000' : '#6cc5f5';
+  const svg = isMac
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24">
+        <path d="M2 7h2.5M6.5 7C9.5 7 9.5 12 11 12M2 17h2.5M6.5 17C9.5 17 9.5 12 11 12M13 12h1.5L16 6l1.5 12 1.5-8 1 2H22" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="5.5" cy="7" r="1.6" fill="none" stroke="#000000" stroke-width="1.8"/>
+        <circle cx="5.5" cy="17" r="1.6" fill="none" stroke="#000000" stroke-width="1.8"/>
+        <circle cx="12" cy="12" r="1.6" fill="#000000"/>
+      </svg>`
+    : `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24">
+        <rect x="1" y="1" width="22" height="22" rx="5" fill="#0f0f17" stroke="#28283d" stroke-width="1"/>
+        <path d="M3 8h2M7 8C9.5 8 9.5 12 11 12" fill="none" stroke="${upperColor}" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M3 16h2M7 16C9.5 16 9.5 12 11 12" fill="none" stroke="${lowerColor}" stroke-width="1.7" stroke-linecap="round"/>
+        <path d="M13 12h1.2L15.8 6.5l1.6 11 1.4-7 1 1.5H21" fill="none" stroke="${lowerColor}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="6" cy="8" r="1.3" fill="#0f0f17" stroke="${upperColor}" stroke-width="1.4"/>
+        <circle cx="6" cy="16" r="1.3" fill="#0f0f17" stroke="${lowerColor}" stroke-width="1.4"/>
+        <circle cx="12" cy="12" r="1.4" fill="${lowerColor}"/>
+      </svg>`;
+  const img = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
+  if (isMac) img.setTemplateImage(true);
+  return img;
 }
 
 function updateTrayMenu(): void {
@@ -230,7 +247,8 @@ function openMainWindow(): void {
     height: 900,
     minWidth: 1024,
     minHeight: 680,
-    backgroundColor: '#1b1f27',
+    backgroundColor: '#0f0f17',
+    icon: join(app.getAppPath(), 'build/icon.png'),
     title: 'gitpulse',
     webPreferences: {
       preload: join(app.getAppPath(), 'dist-electron/preload.cjs'),
