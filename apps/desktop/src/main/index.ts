@@ -16,8 +16,12 @@ let tray: Tray | null = null;
 let isQuitting = false;
 let pollTimer: NodeJS.Timeout | null = null;
 
-// Suppress noisy Chromium Linux dbus/vsync stderr logs
+// Suppress noisy Chromium Linux dbus/vsync stderr logs and use native Wayland on Fedora
 app.commandLine.appendSwitch('log-level', '3');
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+  app.commandLine.appendSwitch('disable-gpu-vsync');
+}
 
 const notificationEngine = new NotificationEngine();
 let cachedMergeRequests: MergeRequest[] = [];
