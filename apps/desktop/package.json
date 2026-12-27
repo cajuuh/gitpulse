@@ -5,6 +5,7 @@
   "main": "dist-electron/main.cjs",
   "scripts": {
     "dev": "vite",
+    "start": "electron .",
     "build": "tsc --noEmit && vite build && bun build src/main/index.ts --outdir dist-electron --target=node --format=cjs --external=electron --entry-naming=main.cjs && bun build src/preload/index.ts --outdir dist-electron --target=node --format=cjs --external=electron --entry-naming=preload.cjs",
     "typecheck": "tsc --noEmit",
     "package:linux": "bun run build && electron-builder --linux AppImage rpm",

@@ -11,6 +11,7 @@
     "test": "bun --cwd packages/core test",
     "typecheck": "bun --cwd packages/core typecheck && bun --cwd apps/desktop typecheck",
     "dev:desktop": "bun --cwd apps/desktop dev",
+    "start:desktop": "bun --cwd apps/desktop start",
     "build:desktop": "bun --cwd apps/desktop build",
     "dev:mobile": "bun --cwd apps/mobile start"
   },
