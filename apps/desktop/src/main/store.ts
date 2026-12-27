@@ -11,6 +11,7 @@ export interface AppConfig {
   themeMode?: ThemeMode;
   darkTheme?: ThemeId;
   lightTheme?: ThemeId;
+  uiScale?: number;
 }
 
 const DEFAULT_CONFIG: AppConfig = {
@@ -20,6 +21,7 @@ const DEFAULT_CONFIG: AppConfig = {
   themeMode: 'system',
   darkTheme: 'dark-magic',
   lightTheme: 'dark-magic-light',
+  uiScale: 1.1,
 };
 
 function getDataDir(): string {

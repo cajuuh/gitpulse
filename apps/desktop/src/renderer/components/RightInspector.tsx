@@ -1,19 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  ExternalLink,
-  GitCommit,
-  GitMerge,
-  MessageSquare,
-  Plus,
-  UserPlus,
-  X,
-  XCircle,
-} from 'lucide-react';
+import { Icon, ProviderIcon } from './Icon.js';
 import type {
   GraphRow,
   MergeRequest,
@@ -155,8 +141,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           {/* Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
             <div style={{ minWidth: 0 }}>
-              <div className="section-label">
-                Merge Request #{selectedMR.iid} • {selectedMR.projectName}
+              <div className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <ProviderIcon provider={selectedMR.provider} size={13} />
+                <span>Merge Request #{selectedMR.iid} • {selectedMR.projectName}</span>
               </div>
               <h3 style={{ fontSize: 15, fontWeight: 700, marginTop: 4, lineHeight: 1.3 }}>
                 {selectedMR.title}
@@ -186,7 +173,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               onClick={() => window.gitpulse.openExternal(selectedMR.webUrl)}
               title="Open in browser"
             >
-              <ExternalLink size={13} />
+              <Icon name="external-link" size={13} />
             </button>
           </div>
 
@@ -195,11 +182,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <span className={`badge ${pipelineBadgeClass}`} style={{ padding: '2px 8px', fontSize: 11 }}>
                 {selectedMR.pipelineStatus === 'success' ? (
-                  <CheckCircle2 size={12} />
+                  <Icon name="circle-check" size={12} />
                 ) : selectedMR.pipelineStatus === 'failed' ? (
-                  <XCircle size={12} />
+                  <Icon name="circle-x" size={12} />
                 ) : (
-                  <Clock size={12} />
+                  <Icon name="clock" size={12} />
                 )}
                 Pipeline: {selectedMR.pipelineStatus === 'success' ? 'Passed' : selectedMR.pipelineStatus}
               </span>
@@ -226,7 +213,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     gap: 4,
                   }}
                 >
-                  <Check size={12} color="var(--green)" style={{ flexShrink: 0 }} />
+                  <Icon name="check" size={12} style={{ color: 'var(--green)' }} />
                   <span>Approved by</span>
                   <strong style={{ color: 'var(--text-primary)' }}>
                     {approvers.map((a) => a.user.name || `@${a.user.username}`).join(', ')}
@@ -249,9 +236,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   if (!showTagger) void searchMembers('');
                 }}
               >
-                <UserPlus size={12} />
+                <Icon name="user-plus" size={12} />
                 <span>Tag Reviewer</span>
-                {showTagger ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                {showTagger ? <Icon name="chevron-up" size={12} /> : <Icon name="chevron-down" size={12} />}
               </button>
             </div>
 
@@ -332,7 +319,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
                       <span className={`badge ${decisionBadge}`}>
-                        {r.decision === 'approved' && <Check size={10} />}
+                        {r.decision === 'approved' && <Icon name="check" size={10} />}
                         {decisionText}
                       </span>
                       <span
@@ -340,7 +327,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         style={{ display: 'inline-flex', cursor: 'pointer', color: 'var(--text-muted)' }}
                         onClick={() => void toggleReviewer(r.user)}
                       >
-                        <X size={12} />
+                        <Icon name="x" size={12} />
                       </span>
                     </div>
                   </div>
@@ -374,7 +361,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         }}
                       >
                         <span>{u.name} (@{u.username})</span>
-                        {tagged ? <Check size={13} color="var(--green)" /> : <Plus size={13} />}
+                        {tagged ? <Icon name="check" size={13} style={{ color: 'var(--green)' }} /> : <Icon name="plus" size={13} />}
                       </div>
                     );
                   })}
@@ -386,7 +373,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           {/* Comments */}
           <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <span className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <MessageSquare size={11} /> Comments ({comments.length})
+              <Icon name="message" size={11} /> Comments ({comments.length})
             </span>
             {comments.map((c) => (
               <div key={c.id} className="inspector-card" style={{ padding: 8, fontSize: 12 }}>
@@ -447,7 +434,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               }
             }}
           >
-            <Check size={13} /> Approve
+            <Icon name="check" size={13} /> Approve
           </button>
           <button
             className="btn btn-cta-success"
@@ -463,7 +450,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               }
             }}
           >
-            <GitMerge size={13} /> Merge MR #{selectedMR.iid}
+            <Icon name="git-merge" size={13} /> Merge MR #{selectedMR.iid}
           </button>
         </div>
       </aside>
@@ -505,7 +492,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <GitCommit size={12} /> Commit Details
+            <Icon name="git-commit" size={12} /> Commit Details
           </span>
           <span className="badge badge-info">{hash.slice(0, 8)}</span>
         </div>
@@ -580,7 +567,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         </span>
                       </div>
                       <span className="badge badge-ready">
-                        <Check size={10} /> Approved
+                        <Icon name="check" size={10} /> Approved
                       </span>
                     </div>
                   ))}

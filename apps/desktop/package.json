@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@gitpulse/core": "workspace:*",
-    "lucide-react": "^0.469.0",
+    "@tabler/icons-webfont": "^3.62.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

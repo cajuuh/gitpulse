@@ -1,21 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Archive,
-  Bell,
-  FolderOpen,
-  GitBranch,
-  GitPullRequest,
-  KeyRound,
-  Moon,
-  PanelLeft,
-  PanelRight,
-  RefreshCw,
-  Settings,
-  Sun,
-  Upload,
-  Download,
-} from 'lucide-react';
-import { getTheme, type AccountConfig, type GraphRow, type MergeRequest, type NotificationEvent } from '@gitpulse/core';
+  getTheme,
+  parseRemoteUrl,
+  type AccountConfig,
+  type GraphRow,
+  type MergeRequest,
+  type NotificationEvent,
+} from '@gitpulse/core';
+import { Icon, ProviderIcon } from './components/Icon.js';
 import type { RepoSnapshot } from '../main/git.js';
 import type { AppConfig } from '../main/store.js';
 import { applyDesktopTheme, resolveDesktopTheme } from './theme.js';
@@ -32,6 +24,7 @@ export const App: React.FC = () => {
     themeMode: 'system',
     darkTheme: 'dark-magic',
     lightTheme: 'dark-magic-light',
+    uiScale: 1.1,
   });
   const [accounts, setAccounts] = useState<AccountConfig[]>([]);
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
@@ -111,18 +104,42 @@ export const App: React.FC = () => {
   }, [resizingPane]);
 
   useEffect(() => {
+    window.gitpulse.setZoomFactor(config.uiScale ?? 1.1);
+  }, [config.uiScale]);
+
+  useEffect(() => {
+    const updateScale = (nextRaw: number) => {
+      const clamped = Math.round(Math.min(1.75, Math.max(0.85, nextRaw)) * 100) / 100;
+      setConfig((prev) => {
+        const updated = { ...prev, uiScale: clamped };
+        void window.gitpulse.setConfig(updated);
+        return updated;
+      });
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'b') {
         e.preventDefault();
         setSidebarOpen((v) => !v);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+      } else if (key === 'j') {
         e.preventDefault();
         setInspectorOpen((v) => !v);
+      } else if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        updateScale((config.uiScale ?? 1.1) + 0.1);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        updateScale((config.uiScale ?? 1.1) - 0.1);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        updateScale(1.1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [config.uiScale]);
 
   const loadRepo = useCallback(async (repoPath: string) => {
     try {
@@ -216,7 +233,7 @@ export const App: React.FC = () => {
             onClick={() => setSidebarOpen((v) => !v)}
             title="Toggle Left Sidebar (Ctrl/Cmd+B)"
           >
-            <PanelLeft size={14} />
+            <Icon name="layout-sidebar" size={14} />
           </button>
           <div
             style={{
@@ -252,7 +269,7 @@ export const App: React.FC = () => {
             ))}
           </select>
           <button className="btn btn-icon" onClick={() => void handleOpenRepo()} title="Open Local Repo">
-            <FolderOpen size={13} />
+            <Icon name="folder-open" size={13} />
           </button>
 
           <span className="toolbar-divider" />
@@ -262,7 +279,7 @@ export const App: React.FC = () => {
             disabled={!repo}
             onClick={() => repo && void window.gitpulse.pull(repo.path).then(() => loadRepo(repo.path))}
           >
-            <Download size={13} /> Pull
+            <Icon name="download" size={13} /> Pull
           </button>
           <button
             className="btn"
@@ -272,24 +289,24 @@ export const App: React.FC = () => {
               void window.gitpulse.push(repo.path, repo.currentBranch).then(() => loadRepo(repo.path))
             }
           >
-            <Upload size={13} /> Push
+            <Icon name="upload" size={13} /> Push
           </button>
           <button className="btn" disabled={!repo} onClick={() => void handleNewBranch()}>
-            <GitBranch size={13} /> Branch
+            <Icon name="git-branch" size={13} /> Branch
           </button>
           <button
             className="btn"
             disabled={!repo}
             onClick={() => repo && void window.gitpulse.stashSave(repo.path).then(() => loadRepo(repo.path))}
           >
-            <Archive size={13} /> Stash
+            <Icon name="archive" size={13} /> Stash
           </button>
           <button
             className="btn btn-cta-primary"
             disabled={accounts.length === 0}
             onClick={() => setShowCreateMR(true)}
           >
-            <GitPullRequest size={13} /> Create MR
+            <Icon name="git-pull-request" size={13} /> Create MR
           </button>
         </div>
 
@@ -299,7 +316,7 @@ export const App: React.FC = () => {
             onClick={() => void handleToggleThemeBase()}
             title={`Switch to ${activeTheme.base === 'dark' ? 'Light' : 'Dark'} theme (${activeTheme.label})`}
           >
-            {activeTheme.base === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+            {activeTheme.base === 'dark' ? <Icon name="sun" size={14} /> : <Icon name="moon" size={14} />}
           </button>
           <button
             className="btn btn-icon"
@@ -309,14 +326,14 @@ export const App: React.FC = () => {
             }}
             title="Refresh Repo & Poll MRs"
           >
-            <RefreshCw size={14} />
+            <Icon name="refresh" size={14} />
           </button>
           <button
             className="btn btn-icon"
             onClick={() => setShowNotifications(true)}
             title="Notifications"
           >
-            <Bell size={14} />
+            <Icon name="bell" size={14} />
             {unreadCount > 0 && (
               <span
                 style={{
@@ -350,7 +367,7 @@ export const App: React.FC = () => {
                 : 'Settings (No PAT configured)'
             }
           >
-            <Settings size={14} />
+            <Icon name="settings" size={14} />
             <span
               style={{
                 position: 'absolute',
@@ -368,7 +385,7 @@ export const App: React.FC = () => {
             onClick={() => setInspectorOpen((v) => !v)}
             title="Toggle Inspector Drawer (Ctrl/Cmd+J)"
           >
-            <PanelRight size={14} />
+            <Icon name="layout-sidebar-right" size={14} />
           </button>
         </div>
       </header>
@@ -556,8 +573,16 @@ export const App: React.FC = () => {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ color: 'var(--accent)' }}>⎇ {repo?.currentBranch ?? 'no-branch'}</span>
-          <span>{repo?.path ?? 'No repository open'}</span>
+          <span style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <Icon name="git-branch" size={11} />
+            {repo?.currentBranch ?? 'no-branch'}
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            {repo?.remoteUrl && (
+              <ProviderIcon provider={parseRemoteUrl(repo.remoteUrl)?.providerHint ?? 'git'} size={12} />
+            )}
+            {repo?.path ?? 'No repository open'}
+          </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <span>{repo ? `${repo.statusFiles.length} changes` : ''}</span>
@@ -572,7 +597,7 @@ export const App: React.FC = () => {
             }}
             title="Click to manage Personal Access Tokens"
           >
-            <KeyRound size={11} />
+            <Icon name="key" size={11} />
             {accounts.length > 0
               ? `${accounts.length} PAT active`
               : 'No PAT configured'}
@@ -580,6 +605,15 @@ export const App: React.FC = () => {
           <span style={{ color: 'var(--green)' }}>
             {mergeRequests.filter((m) => m.readyToMerge).length} ready to merge
           </span>
+          {Math.abs((config.uiScale ?? 1.1) - 1.1) > 0.005 && (
+            <span
+              onClick={() => setShowSettings(true)}
+              style={{ cursor: 'pointer', color: 'var(--accent)' }}
+              title="UI / Font Scale (Ctrl+= / Ctrl+- / Ctrl+0)"
+            >
+              {Math.round((config.uiScale ?? 1.1) * 100)}%
+            </span>
+          )}
           <span style={{ color: 'var(--text-secondary)' }}>{activeTheme.label}</span>
         </div>
       </footer>
