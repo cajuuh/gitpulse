@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "gitpulse",
+    "slug": "gitpulse",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#1b1f27",
+    "ios": {
+      "bundleIdentifier": "dev.gitpulse.mobile",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "dev.gitpulse.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#1b1f27"
+      }
+    },
+    "plugins": ["expo-secure-store", "expo-notifications"]
+  }
+}
