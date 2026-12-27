@@ -1,0 +1,20 @@
+{
+  "name": "gitpulse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first, cross-platform GitKraken-style Git & MR/PR command center for Fedora, macOS, and React Native.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "bun --cwd packages/core test",
+    "typecheck": "bun --cwd packages/core typecheck && bun --cwd apps/desktop typecheck",
+    "dev:desktop": "bun --cwd apps/desktop dev",
+    "build:desktop": "bun --cwd apps/desktop build",
+    "dev:mobile": "bun --cwd apps/mobile start"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}

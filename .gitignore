@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+dist-electron/
+out/
+build/
+release/
+.expo/
+web-build/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Local secrets & env
+.env
+.env.local
+*.pem
+*.key
