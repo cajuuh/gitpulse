@@ -8,6 +8,7 @@ dist/
 dist-electron/
 out/
 build/
+!apps/desktop/build/
 release/
 .expo/
 web-build/

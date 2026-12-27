@@ -7,7 +7,7 @@ import {
   type MergeRequest,
   type NotificationEvent,
 } from '@gitpulse/core';
-import { Icon, ProviderIcon } from './components/Icon.js';
+import { GitPulseLogo, Icon, ProviderIcon } from './components/Icon.js';
 import type { RepoSnapshot } from '../main/git.js';
 import type { AppConfig } from '../main/store.js';
 import { applyDesktopTheme, resolveDesktopTheme } from './theme.js';
@@ -247,7 +247,7 @@ export const App: React.FC = () => {
               color: 'var(--text-primary)',
             }}
           >
-            <span style={{ color: 'var(--accent)' }}>⚡</span>
+            <GitPulseLogo size={20} />
             <span>gitpulse</span>
           </div>
           <select

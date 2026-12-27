@@ -5,13 +5,16 @@ directories:
 files:
   - dist/**/*
   - dist-electron/**/*
+  - build/icon.png
   - package.json
 linux:
+  icon: build/icon.png
   target:
     - AppImage
     - rpm
   category: Development
 mac:
+  icon: build/icon.icns
   target:
     - dmg
   category: public.app-category.developer-tools
