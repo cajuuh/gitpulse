@@ -1,0 +1,351 @@
+import type {
+  AccountConfig,
+  CommitNode,
+  CreateMergeRequestInput,
+  MergeRequest,
+  MergeRequestComment,
+  MergeRequestDiffFile,
+  MergeRequestReviewer,
+  PipelineStatus,
+  ProviderUser,
+} from '../types/index.js';
+import type { GitProvider, ListMergeRequestsOptions, MergeOptions } from './types.js';
+
+interface GitLabUserRaw {
+  id: number;
+  username: string;
+  name: string;
+  avatar_url?: string;
+}
+
+interface GitLabMRRaw {
+  id: number;
+  iid: number;
+  project_id: number;
+  title: string;
+  description: string | null;
+  state: 'opened' | 'merged' | 'closed';
+  draft?: boolean;
+  work_in_progress?: boolean;
+  source_branch: string;
+  target_branch: string;
+  web_url: string;
+  author: GitLabUserRaw;
+  reviewers?: GitLabUserRaw[];
+  has_conflicts?: boolean;
+  blocking_discussions_resolved?: boolean;
+  user_notes_count?: number;
+  head_pipeline?: { status: string } | null;
+  references?: { full?: string };
+  created_at: string;
+  updated_at: string;
+}
+
+interface GitLabApprovalsRaw {
+  approvals_required?: number;
+  approvals_left?: number;
+  approved_by?: Array<{ user: GitLabUserRaw }>;
+}
+
+function mapUser(raw: GitLabUserRaw): ProviderUser {
+  return {
+    id: String(raw.id),
+    username: raw.username,
+    name: raw.name,
+    avatarUrl: raw.avatar_url,
+  };
+}
+
+function mapPipelineStatus(status?: string | null): PipelineStatus {
+  switch (status) {
+    case 'success':
+      return 'success';
+    case 'failed':
+      return 'failed';
+    case 'running':
+    case 'preparing':
+      return 'running';
+    case 'pending':
+    case 'created':
+    case 'waiting_for_resource':
+      return 'pending';
+    case 'canceled':
+    case 'skipped':
+      return 'canceled';
+    default:
+      return 'none';
+  }
+}
+
+export class GitLabProvider implements GitProvider {
+  readonly accountId: string;
+  readonly providerType = 'gitlab' as const;
+  private readonly apiBase: string;
+  private readonly token: string;
+
+  constructor(config: AccountConfig) {
+    this.accountId = config.id;
+    this.token = config.token;
+    const clean = config.baseUrl.replace(/\/+$/, '');
+    this.apiBase = clean.endsWith('/api/v4') ? clean : `${clean}/api/v4`;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const res = await fetch(`${this.apiBase}${path}`, {
+      ...init,
+      headers: {
+        'PRIVATE-TOKEN': this.token,
+        'Content-Type': 'application/json',
+        ...(init.headers ?? {}),
+      },
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`GitLab API ${res.status} (${path}): ${text || res.statusText}`);
+    }
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
+
+  private async enrichMergeRequest(raw: GitLabMRRaw, projectPathHint?: string): Promise<MergeRequest> {
+    const pid = encodeURIComponent(String(raw.project_id));
+    let approvals: GitLabApprovalsRaw = {};
+    try {
+      approvals = await this.request<GitLabApprovalsRaw>(`/projects/${pid}/merge_requests/${raw.iid}/approvals`);
+    } catch {
+      // Approvals endpoint may be restricted on some tiers
+    }
+
+    const approvedUserIds = new Set((approvals.approved_by ?? []).map((a) => String(a.user.id)));
+    const reviewers: MergeRequestReviewer[] = (raw.reviewers ?? []).map((r) => ({
+      user: mapUser(r),
+      decision: approvedUserIds.has(String(r.id)) ? 'approved' : 'pending',
+    }));
+
+    // Include approvers not explicitly listed in reviewers
+    for (const a of approvals.approved_by ?? []) {
+      const uid = String(a.user.id);
+      if (!reviewers.some((r) => r.user.id === uid)) {
+        reviewers.push({ user: mapUser(a.user), decision: 'approved' });
+      }
+    }
+
+    const approvalsCount = approvedUserIds.size;
+    const approvalsRequired = approvals.approvals_required ?? 0;
+    const pipelineStatus = mapPipelineStatus(raw.head_pipeline?.status);
+    const hasConflicts = Boolean(raw.has_conflicts);
+    const unresolvedThreads = raw.blocking_discussions_resolved === false ? 1 : 0;
+    const draft = Boolean(raw.draft ?? raw.work_in_progress);
+    const projectName =
+      projectPathHint ??
+      raw.references?.full?.split('!')[0] ??
+      `project-${raw.project_id}`;
+
+    const readyToMerge =
+      raw.state === 'opened' &&
+      !draft &&
+      !hasConflicts &&
+      unresolvedThreads === 0 &&
+      approvalsCount >= approvalsRequired &&
+      (pipelineStatus === 'success' || pipelineStatus === 'none');
+
+    return {
+      key: `${this.accountId}:${raw.project_id}:${raw.iid}`,
+      accountId: this.accountId,
+      provider: 'gitlab',
+      projectId: String(raw.project_id),
+      projectName,
+      iid: raw.iid,
+      title: raw.title,
+      description: raw.description ?? '',
+      state: raw.state,
+      draft,
+      sourceBranch: raw.source_branch,
+      targetBranch: raw.target_branch,
+      webUrl: raw.web_url,
+      author: mapUser(raw.author),
+      reviewers,
+      approvalsCount,
+      approvalsRequired,
+      hasConflicts,
+      unresolvedThreads,
+      commentCount: raw.user_notes_count ?? 0,
+      pipelineStatus,
+      readyToMerge,
+      createdAt: raw.created_at,
+      updatedAt: raw.updated_at,
+    };
+  }
+
+  async getCurrentUser(): Promise<ProviderUser> {
+    const raw = await this.request<GitLabUserRaw>('/user');
+    return mapUser(raw);
+  }
+
+  async listMergeRequests(options: ListMergeRequestsOptions = {}): Promise<MergeRequest[]> {
+    const params = new URLSearchParams({
+      state: options.state ?? 'opened',
+      per_page: '30',
+      order_by: 'updated_at',
+      sort: 'desc',
+    });
+    if (options.scope) params.set('scope', options.scope);
+
+    const basePath = options.projectId
+      ? `/projects/${encodeURIComponent(options.projectId)}/merge_requests`
+      : '/merge_requests';
+
+    const list = await this.request<GitLabMRRaw[]>(`${basePath}?${params.toString()}`);
+    return Promise.all(list.map((mr) => this.enrichMergeRequest(mr, options.projectId)));
+  }
+
+  async getMergeRequest(projectId: string, iid: number): Promise<MergeRequest> {
+    const pid = encodeURIComponent(projectId);
+    const raw = await this.request<GitLabMRRaw>(`/projects/${pid}/merge_requests/${iid}`);
+    return this.enrichMergeRequest(raw, projectId);
+  }
+
+  async createMergeRequest(input: CreateMergeRequestInput): Promise<MergeRequest> {
+    const pid = encodeURIComponent(input.projectId);
+    const title = input.draft && !input.title.startsWith('Draft:') ? `Draft: ${input.title}` : input.title;
+    const raw = await this.request<GitLabMRRaw>(`/projects/${pid}/merge_requests`, {
+      method: 'POST',
+      body: JSON.stringify({
+        source_branch: input.sourceBranch,
+        target_branch: input.targetBranch,
+        title,
+        description: input.description ?? '',
+        reviewer_ids: (input.reviewerIds ?? []).map((id) => Number(id)),
+        labels: input.labels?.join(','),
+        squash: input.squash,
+        remove_source_branch: input.removeSourceBranch,
+      }),
+    });
+    return this.enrichMergeRequest(raw, input.projectId);
+  }
+
+  async updateReviewers(projectId: string, iid: number, reviewerIds: string[]): Promise<MergeRequest> {
+    const pid = encodeURIComponent(projectId);
+    const raw = await this.request<GitLabMRRaw>(`/projects/${pid}/merge_requests/${iid}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        reviewer_ids: reviewerIds.map((id) => Number(id)),
+      }),
+    });
+    return this.enrichMergeRequest(raw, projectId);
+  }
+
+  async listProjectMembers(projectId: string, query?: string): Promise<ProviderUser[]> {
+    const pid = encodeURIComponent(projectId);
+    const params = new URLSearchParams({ per_page: '50' });
+    if (query) params.set('query', query);
+    const raw = await this.request<GitLabUserRaw[]>(`/projects/${pid}/members/all?${params.toString()}`);
+    return raw.map(mapUser);
+  }
+
+  async approveMergeRequest(projectId: string, iid: number): Promise<void> {
+    const pid = encodeURIComponent(projectId);
+    await this.request(`/projects/${pid}/merge_requests/${iid}/approve`, { method: 'POST' });
+  }
+
+  async mergeMergeRequest(projectId: string, iid: number, options: MergeOptions = {}): Promise<void> {
+    const pid = encodeURIComponent(projectId);
+    await this.request(`/projects/${pid}/merge_requests/${iid}/merge`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        squash: options.squash,
+        should_remove_source_branch: options.deleteSourceBranch,
+        merge_commit_message: options.commitMessage,
+      }),
+    });
+  }
+
+  async listComments(projectId: string, iid: number): Promise<MergeRequestComment[]> {
+    const pid = encodeURIComponent(projectId);
+    const raw = await this.request<
+      Array<{
+        id: number;
+        author: GitLabUserRaw;
+        body: string;
+        created_at: string;
+        system: boolean;
+      }>
+    >(`/projects/${pid}/merge_requests/${iid}/notes?sort=asc&per_page=100`);
+
+    return raw
+      .filter((n) => !n.system)
+      .map((n) => ({
+        id: String(n.id),
+        author: mapUser(n.author),
+        body: n.body,
+        createdAt: n.created_at,
+        system: n.system,
+      }));
+  }
+
+  async addComment(projectId: string, iid: number, body: string): Promise<MergeRequestComment> {
+    const pid = encodeURIComponent(projectId);
+    const raw = await this.request<{
+      id: number;
+      author: GitLabUserRaw;
+      body: string;
+      created_at: string;
+    }>(`/projects/${pid}/merge_requests/${iid}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ body }),
+    });
+    return {
+      id: String(raw.id),
+      author: mapUser(raw.author),
+      body: raw.body,
+      createdAt: raw.created_at,
+    };
+  }
+
+  async getMergeRequestDiffs(projectId: string, iid: number): Promise<MergeRequestDiffFile[]> {
+    const pid = encodeURIComponent(projectId);
+    const raw = await this.request<
+      Array<{
+        old_path: string;
+        new_path: string;
+        new_file: boolean;
+        deleted_file: boolean;
+        renamed_file: boolean;
+        diff: string;
+      }>
+    >(`/projects/${pid}/merge_requests/${iid}/diffs`);
+
+    return raw.map((d) => ({
+      oldPath: d.old_path,
+      newPath: d.new_path,
+      status: d.new_file ? 'added' : d.deleted_file ? 'deleted' : d.renamed_file ? 'renamed' : 'modified',
+      diff: d.diff,
+    }));
+  }
+
+  async getCommitHistory(projectId: string, branch?: string, limit = 50): Promise<CommitNode[]> {
+    const pid = encodeURIComponent(projectId);
+    const params = new URLSearchParams({ per_page: String(limit) });
+    if (branch) params.set('ref_name', branch);
+    const raw = await this.request<
+      Array<{
+        id: string;
+        parent_ids: string[];
+        author_name: string;
+        author_email: string;
+        authored_date: string;
+        title: string;
+      }>
+    >(`/projects/${pid}/repository/commits?${params.toString()}`);
+
+    return raw.map((c) => ({
+      hash: c.id,
+      parents: c.parent_ids,
+      authorName: c.author_name,
+      authorEmail: c.author_email,
+      timestamp: Math.floor(new Date(c.authored_date).getTime() / 1000),
+      refs: [],
+      message: c.title,
+    }));
+  }
+}
