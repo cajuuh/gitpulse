@@ -1,0 +1,17 @@
+appId: dev.gitpulse.app
+productName: gitpulse
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+linux:
+  target:
+    - AppImage
+    - rpm
+  category: Development
+mac:
+  target:
+    - dmg
+  category: public.app-category.developer-tools
