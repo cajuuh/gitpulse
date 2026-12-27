@@ -25,7 +25,10 @@ function formatTime(ts: number): string {
 }
 
 function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const parts = name
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean);
   if (parts.length === 0) return '?';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
@@ -54,6 +57,20 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
     }
     return map;
   }, [mergeRequests]);
+
+  // Normalize author display names by email so commits from the same person share identical initials
+  const canonicalNameByEmail = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      const email = r.commit.authorEmail.trim().toLowerCase();
+      if (!email) continue;
+      const existing = map.get(email);
+      if (!existing || r.commit.authorName.trim().length > existing.length) {
+        map.set(email, r.commit.authorName.trim());
+      }
+    }
+    return map;
+  }, [rows]);
 
   if (!rows.length) {
     return (
@@ -142,7 +159,10 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
                 fill={color}
                 fontFamily="Inter, sans-serif"
               >
-                {getInitials(row.commit.authorName)}
+                {getInitials(
+                  canonicalNameByEmail.get(row.commit.authorEmail.trim().toLowerCase()) ??
+                    row.commit.authorName,
+                )}
               </text>
               {showImage && (
                 <image
