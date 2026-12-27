@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   ExternalLink,
+  GitCommit,
   GitMerge,
   MessageSquare,
   Plus,
   UserPlus,
   X,
+  XCircle,
 } from 'lucide-react';
 import type {
   GraphRow,
@@ -21,8 +27,12 @@ interface RightInspectorProps {
   repo: RepoSnapshot | null;
   selectedCommit: GraphRow | null;
   selectedMR: MergeRequest | null;
+  mergeRequests?: MergeRequest[];
+  onSelectMR?: (mr: MergeRequest) => void;
   onRefreshRepo: () => void;
   onMRUpdated: (mr: MergeRequest) => void;
+  className?: string;
+  style?: React.CSSProperties;
 }
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
@@ -30,8 +40,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   repo,
   selectedCommit,
   selectedMR,
+  mergeRequests = [],
+  onSelectMR,
   onRefreshRepo,
   onMRUpdated,
+  className = '',
+  style,
 }) => {
   const [commitMsg, setCommitMsg] = useState('');
   const [selectedFile, setSelectedFile] = useState<GitStatusFile | null>(null);
@@ -103,9 +117,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     setBusy(true);
     try {
       const currentIds = selectedMR.reviewers.map((r) => r.user.id);
-      const nextIds = currentIds.includes(user.id)
-        ? currentIds.filter((id) => id !== user.id)
-        : [...currentIds, user.id];
+      const isAdding = !currentIds.includes(user.id);
+      const nextIds = isAdding
+        ? [...currentIds, user.id]
+        : currentIds.filter((id) => id !== user.id);
       const updated = await window.gitpulse.updateReviewers(
         selectedMR.accountId,
         selectedMR.projectId,
@@ -113,129 +128,312 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         nextIds,
       );
       onMRUpdated(updated);
+      if (isAdding) {
+        setShowTagger(false);
+        setMemberQuery('');
+        setMemberResults([]);
+      }
     } finally {
       setBusy(false);
     }
   };
 
   if (mode === 'mr' && selectedMR) {
+    const pipelineBadgeClass =
+      selectedMR.pipelineStatus === 'success'
+        ? 'badge-ready'
+        : selectedMR.pipelineStatus === 'failed'
+          ? 'badge-failed'
+          : 'badge-review';
+
     return (
-      <aside className="inspector" style={{ padding: 14, gap: 12, overflowY: 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-          <div>
-            <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-              {selectedMR.projectName} • !{selectedMR.iid}
+      <aside
+        className={`inspector ${className}`.trim()}
+        style={{ display: 'flex', flexDirection: 'column', minHeight: 0, ...style }}
+      >
+        <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {/* Header */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+            <div style={{ minWidth: 0 }}>
+              <div className="section-label">
+                Merge Request #{selectedMR.iid} • {selectedMR.projectName}
+              </div>
+              <h3 style={{ fontSize: 15, fontWeight: 700, marginTop: 4, lineHeight: 1.3 }}>
+                {selectedMR.title}
+              </h3>
+              <div
+                className="mono"
+                style={{
+                  marginTop: 6,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '2px 8px',
+                  borderRadius: 5,
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                  fontSize: 11,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <span style={{ color: 'var(--accent)' }}>{selectedMR.sourceBranch}</span>
+                <span>→</span>
+                <span>{selectedMR.targetBranch}</span>
+              </div>
             </div>
-            <h3 style={{ fontSize: 14, marginTop: 3 }}>{selectedMR.title}</h3>
-          </div>
-          <button
-            className="btn"
-            onClick={() => window.gitpulse.openExternal(selectedMR.webUrl)}
-            title="Open in browser"
-          >
-            <ExternalLink size={13} />
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          <span
-            className={`badge ${
-              selectedMR.readyToMerge
-                ? 'badge-ready'
-                : selectedMR.pipelineStatus === 'failed'
-                  ? 'badge-failed'
-                  : 'badge-review'
-            }`}
-          >
-            {selectedMR.readyToMerge ? 'Ready to Merge' : 'In Review'}
-          </span>
-          <span className="badge badge-info">
-            CI: {selectedMR.pipelineStatus}
-          </span>
-          <span className="badge badge-info">
-            Approvals: {selectedMR.approvalsCount}/{Math.max(1, selectedMR.approvalsRequired)}
-          </span>
-        </div>
-
-        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-          <code>{selectedMR.sourceBranch}</code> → <code>{selectedMR.targetBranch}</code>
-        </div>
-
-        {/* Reviewers & Tagging */}
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
-              Reviewers
-            </span>
             <button
-              className="btn"
-              onClick={() => {
-                setShowTagger(!showTagger);
-                if (!showTagger) void searchMembers('');
-              }}
+              className="btn btn-icon"
+              onClick={() => window.gitpulse.openExternal(selectedMR.webUrl)}
+              title="Open in browser"
             >
-              <UserPlus size={12} /> Tag Reviewer
+              <ExternalLink size={13} />
             </button>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {selectedMR.reviewers.length === 0 && (
-              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No reviewers tagged yet.</span>
-            )}
-            {selectedMR.reviewers.map((r) => (
-              <span
-                key={r.user.id}
-                className={`badge ${r.decision === 'approved' ? 'badge-ready' : r.decision === 'changes_requested' ? 'badge-failed' : 'badge-info'}`}
-              >
-                @{r.user.username} ({r.decision})
-                <X
-                  size={11}
-                  style={{ cursor: 'pointer' }}
-                  onClick={() => void toggleReviewer(r.user)}
-                />
+          {/* Pipeline & Approvals Status Card */}
+          <div className="inspector-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span className={`badge ${pipelineBadgeClass}`} style={{ padding: '2px 8px', fontSize: 11 }}>
+                {selectedMR.pipelineStatus === 'success' ? (
+                  <CheckCircle2 size={12} />
+                ) : selectedMR.pipelineStatus === 'failed' ? (
+                  <XCircle size={12} />
+                ) : (
+                  <Clock size={12} />
+                )}
+                Pipeline: {selectedMR.pipelineStatus === 'success' ? 'Passed' : selectedMR.pipelineStatus}
               </span>
-            ))}
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
+                Approvals:{' '}
+                <strong className="mono" style={{ color: 'var(--text-primary)' }}>
+                  {selectedMR.approvalsCount} / {Math.max(1, selectedMR.approvalsRequired)}
+                </strong>
+              </span>
+            </div>
+            {(() => {
+              const approvers = selectedMR.reviewers.filter((r) => r.decision === 'approved');
+              if (approvers.length === 0) return null;
+              return (
+                <div
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    paddingTop: 6,
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <Check size={12} color="var(--green)" style={{ flexShrink: 0 }} />
+                  <span>Approved by</span>
+                  <strong style={{ color: 'var(--text-primary)' }}>
+                    {approvers.map((a) => a.user.name || `@${a.user.username}`).join(', ')}
+                  </strong>
+                </div>
+              );
+            })()}
           </div>
 
-          {showTagger && (
-            <div style={{ marginTop: 8, background: 'var(--bg-canvas)', padding: 8, borderRadius: 6, border: '1px solid var(--border)' }}>
+          {/* Reviewers & Tagging */}
+          <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span className="section-label">Reviewers ({selectedMR.reviewers.length})</span>
+              <button
+                className={`btn ${showTagger ? 'btn-primary' : ''}`}
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                aria-expanded={showTagger}
+                onClick={() => {
+                  setShowTagger(!showTagger);
+                  if (!showTagger) void searchMembers('');
+                }}
+              >
+                <UserPlus size={12} />
+                <span>Tag Reviewer</span>
+                {showTagger ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {selectedMR.reviewers.length === 0 && (
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No reviewers tagged yet.</span>
+              )}
+              {selectedMR.reviewers.map((r) => {
+                const initials = r.user.name
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((p) => p[0]?.toUpperCase() ?? '')
+                  .join('');
+                const decisionBadge =
+                  r.decision === 'approved'
+                    ? 'badge-ready'
+                    : r.decision === 'changes_requested'
+                      ? 'badge-failed'
+                      : 'badge-info';
+                const decisionText =
+                  r.decision === 'approved'
+                    ? 'Approved'
+                    : r.decision === 'changes_requested'
+                      ? 'Changes'
+                      : 'Pending';
+
+                return (
+                  <div
+                    key={r.user.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '4px 6px',
+                      borderRadius: 5,
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      {r.user.avatarUrl ? (
+                        <img
+                          src={r.user.avatarUrl}
+                          alt={r.user.name}
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: 99,
+                            objectFit: 'cover',
+                            border: '1px solid var(--border)',
+                            flexShrink: 0,
+                          }}
+                        />
+                      ) : (
+                        <span
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: 99,
+                            background: 'hsl(var(--primary) / 0.16)',
+                            color: 'var(--accent)',
+                            border: '1px solid hsl(var(--primary) / 0.35)',
+                            fontSize: 10,
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {initials || '@'}
+                        </span>
+                      )}
+                      <span style={{ fontSize: 12, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {r.user.name}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                      <span className={`badge ${decisionBadge}`}>
+                        {r.decision === 'approved' && <Check size={10} />}
+                        {decisionText}
+                      </span>
+                      <span
+                        title="Remove reviewer"
+                        style={{ display: 'inline-flex', cursor: 'pointer', color: 'var(--text-muted)' }}
+                        onClick={() => void toggleReviewer(r.user)}
+                      >
+                        <X size={12} />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {showTagger && (
+              <div style={{ marginTop: 8, background: 'var(--bg-canvas)', padding: 8, borderRadius: 6, border: '1px solid hsl(var(--primary) / 0.45)' }}>
+                <input
+                  className="input"
+                  autoFocus
+                  placeholder="Search project members..."
+                  value={memberQuery}
+                  onChange={(e) => void searchMembers(e.target.value)}
+                />
+                <div style={{ maxHeight: 130, overflowY: 'auto', marginTop: 6 }}>
+                  {memberResults.map((u) => {
+                    const tagged = selectedMR.reviewers.some((r) => r.user.id === u.id);
+                    return (
+                      <div
+                        key={u.id}
+                        onClick={() => void toggleReviewer(u)}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          padding: '4px 6px',
+                          cursor: 'pointer',
+                          borderRadius: 4,
+                          fontSize: 12,
+                        }}
+                      >
+                        <span>{u.name} (@{u.username})</span>
+                        {tagged ? <Check size={13} color="var(--green)" /> : <Plus size={13} />}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Comments */}
+          <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <span className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <MessageSquare size={11} /> Comments ({comments.length})
+            </span>
+            {comments.map((c) => (
+              <div key={c.id} className="inspector-card" style={{ padding: 8, fontSize: 12 }}>
+                <div style={{ fontWeight: 600, color: 'var(--accent)', marginBottom: 3, fontSize: 11.5 }}>{c.author.name}</div>
+                <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-primary)', lineHeight: 1.4 }}>{c.body}</div>
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: 6 }}>
               <input
                 className="input"
-                placeholder="Search project members..."
-                value={memberQuery}
-                onChange={(e) => void searchMembers(e.target.value)}
+                placeholder="Write a comment..."
+                value={newComment}
+                onChange={(e) => setNewComment(e.target.value)}
               />
-              <div style={{ maxHeight: 130, overflowY: 'auto', marginTop: 6 }}>
-                {memberResults.map((u) => {
-                  const tagged = selectedMR.reviewers.some((r) => r.user.id === u.id);
-                  return (
-                    <div
-                      key={u.id}
-                      onClick={() => void toggleReviewer(u)}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        padding: '4px 6px',
-                        cursor: 'pointer',
-                        borderRadius: 4,
-                        fontSize: 12,
-                      }}
-                    >
-                      <span>{u.name} (@{u.username})</span>
-                      {tagged ? <Check size={13} color="var(--green)" /> : <Plus size={13} />}
-                    </div>
+              <button
+                className="btn btn-primary"
+                onClick={async () => {
+                  if (!newComment.trim()) return;
+                  const added = await window.gitpulse.addComment(
+                    selectedMR.accountId,
+                    selectedMR.projectId,
+                    selectedMR.iid,
+                    newComment.trim(),
                   );
-                })}
-              </div>
+                  setComments((prev) => [...prev, added]);
+                  setNewComment('');
+                }}
+              >
+                Send
+              </button>
             </div>
-          )}
+          </div>
         </div>
 
-        {/* Actions */}
-        <div style={{ display: 'flex', gap: 8 }}>
+        {/* Sticky Bottom MR Actions */}
+        <div
+          style={{
+            padding: '10px 14px',
+            borderTop: '1px solid var(--border-subtle)',
+            background: 'var(--bg-panel)',
+            display: 'flex',
+            gap: 8,
+          }}
+        >
           <button
             className="btn"
-            style={{ flex: 1, justifyContent: 'center' }}
+            style={{ flex: 1, justifyContent: 'center', height: 32 }}
             disabled={busy}
             onClick={async () => {
               setBusy(true);
@@ -252,8 +450,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <Check size={13} /> Approve
           </button>
           <button
-            className="btn btn-success"
-            style={{ flex: 1, justifyContent: 'center' }}
+            className="btn btn-cta-success"
+            style={{ flex: 1, justifyContent: 'center', height: 32 }}
             disabled={busy || !selectedMR.readyToMerge}
             onClick={async () => {
               setBusy(true);
@@ -265,60 +463,146 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               }
             }}
           >
-            <GitMerge size={13} /> Merge
+            <GitMerge size={13} /> Merge MR #{selectedMR.iid}
           </button>
-        </div>
-
-        {/* Comments */}
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
-            <MessageSquare size={11} style={{ marginRight: 4 }} /> Comments ({comments.length})
-          </span>
-          {comments.map((c) => (
-            <div key={c.id} style={{ background: 'var(--bg-canvas)', padding: 8, borderRadius: 6, fontSize: 12 }}>
-              <div style={{ fontWeight: 600, color: 'var(--accent)', marginBottom: 3 }}>{c.author.name}</div>
-              <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-primary)' }}>{c.body}</div>
-            </div>
-          ))}
-          <div style={{ display: 'flex', gap: 6 }}>
-            <input
-              className="input"
-              placeholder="Write a comment..."
-              value={newComment}
-              onChange={(e) => setNewComment(e.target.value)}
-            />
-            <button
-              className="btn btn-primary"
-              onClick={async () => {
-                if (!newComment.trim()) return;
-                const added = await window.gitpulse.addComment(
-                  selectedMR.accountId,
-                  selectedMR.projectId,
-                  selectedMR.iid,
-                  newComment.trim(),
-                );
-                setComments((prev) => [...prev, added]);
-                setNewComment('');
-              }}
-            >
-              Send
-            </button>
-          </div>
         </div>
       </aside>
     );
   }
 
   if (mode === 'commit' && selectedCommit) {
+    const hash = selectedCommit.commit.hash;
+    const cleanRefs = selectedCommit.commit.refs.map((r) =>
+      r.replace(/^HEAD -> /, '').replace(/^origin\//, ''),
+    );
+    const mergeBranchFromMsg = (msg: string) =>
+      (
+        msg.match(/^Merge branch '([^']+)'/) ??
+        msg.match(/^Merge pull request #\d+ from [^/]+\/(\S+)/)
+      )?.[1];
+
+    const directBranch = mergeBranchFromMsg(selectedCommit.commit.message);
+    const parentMergeBranch = repo?.graphRows
+      .filter((r) => r.commit.parents.length >= 2 && r.commit.parents[1] === hash)
+      .map((r) => mergeBranchFromMsg(r.commit.message))
+      .find(Boolean);
+
+    const linkedMR =
+      mergeRequests.find(
+        (m) => m.headSha === hash || m.mergeCommitSha === hash,
+      ) ??
+      mergeRequests.find((m) => cleanRefs.includes(m.sourceBranch)) ??
+      mergeRequests.find(
+        (m) => m.sourceBranch === directBranch || m.sourceBranch === parentMergeBranch,
+      );
+    const linkedApprovers =
+      linkedMR?.reviewers.filter((r) => r.decision === 'approved') ?? [];
+
     return (
-      <aside className="inspector" style={{ padding: 14, gap: 10 }}>
-        <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Commit {selectedCommit.commit.hash.slice(0, 8)}</div>
-        <h3 style={{ fontSize: 14 }}>{selectedCommit.commit.message}</h3>
-        <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-          Author: {selectedCommit.commit.authorName} &lt;{selectedCommit.commit.authorEmail}&gt;
+      <aside
+        className={`inspector ${className}`.trim()}
+        style={{ padding: 14, gap: 12, overflowY: 'auto', ...style }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <GitCommit size={12} /> Commit Details
+          </span>
+          <span className="badge badge-info">{hash.slice(0, 8)}</span>
         </div>
-        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          Parents: {selectedCommit.commit.parents.map((p) => p.slice(0, 7)).join(', ') || 'None (root)'}
+
+        <div className="inspector-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <h3 style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35 }}>{selectedCommit.commit.message}</h3>
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+            <strong style={{ color: 'var(--text-primary)' }}>{selectedCommit.commit.authorName}</strong>{' '}
+            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              &lt;{selectedCommit.commit.authorEmail}&gt;
+            </span>
+          </div>
+          {selectedCommit.commit.timestamp > 0 && (
+            <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              {new Date(selectedCommit.commit.timestamp * 1000).toLocaleString()}
+            </div>
+          )}
+        </div>
+
+        {linkedMR && (
+          <div className="inspector-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span className="section-label">
+                MR !{linkedMR.iid} ({linkedMR.state})
+              </span>
+              {onSelectMR && (
+                <button
+                  className="btn"
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={() => onSelectMR(linkedMR)}
+                >
+                  Open MR
+                </button>
+              )}
+            </div>
+            <div style={{ fontSize: 12.5, fontWeight: 600 }}>{linkedMR.title}</div>
+            <div>
+              <div className="section-label" style={{ marginBottom: 6 }}>
+                Approved By ({linkedApprovers.length})
+              </div>
+              {linkedApprovers.length === 0 ? (
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>No approvals recorded.</span>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {linkedApprovers.map((a) => (
+                    <div
+                      key={a.user.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '4px 6px',
+                        borderRadius: 5,
+                        background: 'var(--bg-canvas)',
+                        border: '1px solid var(--border-subtle)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                        {a.user.avatarUrl && (
+                          <img
+                            src={a.user.avatarUrl}
+                            alt={a.user.name}
+                            style={{ width: 20, height: 20, borderRadius: 99, objectFit: 'cover', flexShrink: 0 }}
+                          />
+                        )}
+                        <span style={{ fontSize: 12, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {a.user.name}
+                        </span>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          @{a.user.username}
+                        </span>
+                      </div>
+                      <span className="badge badge-ready">
+                        <Check size={10} /> Approved
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <div className="section-label" style={{ marginBottom: 6 }}>Parents</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {selectedCommit.commit.parents.length === 0 ? (
+              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Root commit</span>
+            ) : (
+              selectedCommit.commit.parents.map((p) => (
+                <span key={p} className="badge badge-info">
+                  {p.slice(0, 7)}
+                </span>
+              ))
+            )}
+          </div>
         </div>
       </aside>
     );
@@ -329,7 +613,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const unstaged = repo?.statusFiles.filter((f) => f.unstaged) ?? [];
 
   return (
-    <aside className="inspector" style={{ padding: 12, gap: 10 }}>
+    <aside className={`inspector ${className}`.trim()} style={{ padding: 12, gap: 10, ...style }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ fontSize: 12, fontWeight: 700 }}>Working Tree ({repo?.statusFiles.length ?? 0})</span>
         {repo && repo.statusFiles.length > 0 && (
@@ -395,21 +679,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
 
         {diffText && (
-          <pre
-            style={{
-              background: 'var(--bg-canvas)',
-              border: '1px solid var(--border)',
-              borderRadius: 6,
-              padding: 8,
-              fontSize: 11,
-              fontFamily: 'monospace',
-              overflowX: 'auto',
-              maxHeight: 220,
-              userSelect: 'text',
-            }}
-          >
-            {diffText}
-          </pre>
+          <div className="diff-viewer">
+            {diffText.split('\n').map((line, idx) => {
+              const cls =
+                line.startsWith('+') && !line.startsWith('+++')
+                  ? 'diff-line diff-line-add'
+                  : line.startsWith('-') && !line.startsWith('---')
+                    ? 'diff-line diff-line-del'
+                    : line.startsWith('@@')
+                      ? 'diff-line diff-line-hunk'
+                      : 'diff-line';
+              return (
+                <div key={idx} className={cls}>
+                  {line || ' '}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
 

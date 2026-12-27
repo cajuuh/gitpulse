@@ -160,6 +160,7 @@ export class GitHubProvider implements GitProvider {
       draft,
       sourceBranch: raw.head.ref,
       targetBranch: raw.base.ref,
+      headSha: raw.head.sha,
       webUrl: raw.html_url,
       author: mapUser(raw.user),
       reviewers,

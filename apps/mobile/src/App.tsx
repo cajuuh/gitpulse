@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -9,17 +9,22 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useColorScheme,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import {
   createProvider,
+  getTheme,
+  resolveThemeId,
   type AccountConfig,
   type MergeRequest,
   type MergeRequestDiffFile,
   type NotificationEvent,
   type ProviderType,
   type ProviderUser,
+  type ThemeMode,
+  type ThemeTokens,
 } from '@gitpulse/core';
 import { loadMobileAccounts, saveMobileAccounts } from './storage';
 import {
@@ -31,6 +36,20 @@ import {
 type Tab = 'mrs' | 'inbox' | 'accounts';
 
 export default function App() {
+  const systemScheme = useColorScheme();
+  const [themeMode, setThemeMode] = useState<ThemeMode>('system');
+  const theme = useMemo(
+    () =>
+      getTheme(
+        resolveThemeId({
+          mode: themeMode,
+          systemIsDark: systemScheme !== 'light',
+        }),
+      ),
+    [themeMode, systemScheme],
+  );
+  const styles = useMemo(() => makeStyles(theme.tokens.colors), [theme]);
+
   const [tab, setTab] = useState<Tab>('mrs');
   const [accounts, setAccounts] = useState<AccountConfig[]>([]);
   const [mergeRequests, setMergeRequests] = useState<MergeRequest[]>([]);
@@ -128,12 +147,24 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar style="light" />
+      <StatusBar style={theme.base === 'dark' ? 'light' : 'dark'} />
       <View style={styles.header}>
         <Text style={styles.logo}>⚡ gitpulse</Text>
-        <TouchableOpacity style={styles.refreshBtn} onPress={() => void refresh()}>
-          {loading ? <ActivityIndicator color="#38bdf8" size="small" /> : <Text style={styles.btnText}>Sync</Text>}
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <TouchableOpacity
+            style={styles.refreshBtn}
+            onPress={() => setThemeMode(theme.base === 'dark' ? 'light' : 'dark')}
+          >
+            <Text style={styles.btnText}>{theme.base === 'dark' ? '☀ Light' : '☾ Dark'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.refreshBtn} onPress={() => void refresh()}>
+            {loading ? (
+              <ActivityIndicator color={theme.tokens.colors.primary} size="small" />
+            ) : (
+              <Text style={styles.btnText}>Sync</Text>
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
       {tab === 'mrs' && (
@@ -257,7 +288,7 @@ export default function App() {
               onChangeText={setToken}
             />
             <TouchableOpacity style={styles.primaryBtn} onPress={() => void handleAddAccount()}>
-              <Text style={styles.btnText}>Save Account</Text>
+              <Text style={styles.primaryBtnText}>Save Account</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -306,7 +337,7 @@ export default function App() {
                 </TouchableOpacity>
                 {selectedMR.readyToMerge && (
                   <TouchableOpacity
-                    style={[styles.primaryBtn, { backgroundColor: '#16a34a' }]}
+                    style={[styles.primaryBtn, { backgroundColor: theme.tokens.colors.success }]}
                     onPress={async () => {
                       const acc = accounts.find((a) => a.id === selectedMR.accountId);
                       if (acc) {
@@ -316,7 +347,7 @@ export default function App() {
                       }
                     }}
                   >
-                    <Text style={styles.btnText}>Merge</Text>
+                    <Text style={styles.primaryBtnText}>Merge</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -352,67 +383,70 @@ export default function App() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#1b1f27' },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 14,
-    backgroundColor: '#222732',
-    borderBottomWidth: 1,
-    borderBottomColor: '#323949',
-  },
-  logo: { color: '#38bdf8', fontSize: 18, fontWeight: '700' },
-  body: { flex: 1, padding: 12 },
-  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
-  pill: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#282e3b',
-    borderWidth: 1,
-    borderColor: '#323949',
-  },
-  pillActive: { backgroundColor: '#0284c7', borderColor: '#38bdf8' },
-  pillText: { color: '#e6edf3', fontSize: 12, fontWeight: '600' },
-  card: {
-    backgroundColor: '#222732',
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
-    borderWidth: 1,
-    borderColor: '#323949',
-    gap: 6,
-  },
-  cardMeta: { color: '#9aa4b2', fontSize: 12 },
-  cardTitle: { color: '#e6edf3', fontSize: 14, fontWeight: '600' },
-  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
-  badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, fontSize: 11, fontWeight: '600' },
-  badgeGreen: { backgroundColor: 'rgba(74,222,128,0.16)', color: '#4ade80' },
-  badgeAmber: { backgroundColor: 'rgba(251,191,36,0.16)', color: '#fbbf24' },
-  badgeInfo: { color: '#38bdf8', fontSize: 11 },
-  input: {
-    backgroundColor: '#1b1f27',
-    borderWidth: 1,
-    borderColor: '#323949',
-    borderRadius: 8,
-    padding: 10,
-    color: '#e6edf3',
-    marginBottom: 8,
-  },
-  refreshBtn: { backgroundColor: '#282e3b', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6 },
-  primaryBtn: { backgroundColor: '#0284c7', padding: 10, borderRadius: 8, alignItems: 'center' },
-  btnText: { color: '#fff', fontWeight: '600', fontSize: 13 },
-  empty: { color: '#9aa4b2', textAlign: 'center', marginTop: 40 },
-  diffText: { color: '#9aa4b2', fontFamily: 'monospace', fontSize: 11 },
-  tabBar: {
-    flexDirection: 'row',
-    backgroundColor: '#222732',
-    borderTopWidth: 1,
-    borderTopColor: '#323949',
-  },
-  tabItem: { flex: 1, padding: 14, alignItems: 'center' },
-  tabText: { color: '#9aa4b2', fontWeight: '600' },
-  tabTextActive: { color: '#38bdf8' },
-});
+function makeStyles(c: ThemeTokens['colors']) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: c.background },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      padding: 14,
+      backgroundColor: c.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: c.borderSubtle,
+    },
+    logo: { color: c.primary, fontSize: 18, fontWeight: '700' },
+    body: { flex: 1, padding: 12 },
+    filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+    pill: {
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: c.surfaceRaised,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    pillActive: { backgroundColor: c.primary, borderColor: c.primary },
+    pillText: { color: c.foreground, fontSize: 12, fontWeight: '600' },
+    card: {
+      backgroundColor: c.surface,
+      borderRadius: 10,
+      padding: 12,
+      marginBottom: 10,
+      borderWidth: 1,
+      borderColor: c.borderSubtle,
+      gap: 6,
+    },
+    cardMeta: { color: c.mutedForeground, fontSize: 12 },
+    cardTitle: { color: c.foreground, fontSize: 14, fontWeight: '600' },
+    badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
+    badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, fontSize: 11, fontWeight: '600' },
+    badgeGreen: { backgroundColor: `${c.success}26`, color: c.success },
+    badgeAmber: { backgroundColor: `${c.warning}26`, color: c.warning },
+    badgeInfo: { color: c.info, fontSize: 11 },
+    input: {
+      backgroundColor: c.background,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: 8,
+      padding: 10,
+      color: c.foreground,
+      marginBottom: 8,
+    },
+    refreshBtn: { backgroundColor: c.surfaceRaised, borderWidth: 1, borderColor: c.border, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6 },
+    primaryBtn: { backgroundColor: c.primary, padding: 10, borderRadius: 8, alignItems: 'center' },
+    primaryBtnText: { color: c.primaryForeground, fontWeight: '600', fontSize: 13 },
+    btnText: { color: c.foreground, fontWeight: '600', fontSize: 13 },
+    empty: { color: c.mutedForeground, textAlign: 'center', marginTop: 40 },
+    diffText: { color: c.mutedForeground, fontFamily: 'monospace', fontSize: 11 },
+    tabBar: {
+      flexDirection: 'row',
+      backgroundColor: c.surface,
+      borderTopWidth: 1,
+      borderTopColor: c.borderSubtle,
+    },
+    tabItem: { flex: 1, padding: 14, alignItems: 'center' },
+    tabText: { color: c.mutedForeground, fontWeight: '600' },
+    tabTextActive: { color: c.primary },
+  });
+}

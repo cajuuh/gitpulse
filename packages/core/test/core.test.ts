@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { NotificationEngine } from '../src/notifications/engine.js';
 import { buildCommitGraph } from '../src/graph/layout.js';
 import { parseRemoteUrl } from '../src/providers/types.js';
+import { THEMES, getThemesByBase, resolveThemeId } from '../src/theme/index.js';
 import type { CommitNode, MergeRequest } from '../src/types/index.js';
 
 function makeMR(overrides: Partial<MergeRequest> = {}): MergeRequest {
@@ -97,5 +98,38 @@ describe('parseRemoteUrl', () => {
       projectPath: 'octocat/hello-world',
       providerHint: 'github',
     });
+  });
+});
+
+describe('theme design system', () => {
+  it('provides both dark and light gitmoire-inspired themes with 6+ graph lanes', () => {
+    const dark = getThemesByBase('dark');
+    const light = getThemesByBase('light');
+    expect(dark.length).toBeGreaterThanOrEqual(5);
+    expect(light.length).toBeGreaterThanOrEqual(3);
+    for (const theme of THEMES) {
+      expect(theme.tokens.colors.graphLanes.length).toBeGreaterThanOrEqual(6);
+    }
+  });
+
+  it('resolves system, dark, and light modes dynamically', () => {
+    expect(resolveThemeId({ mode: 'system', systemIsDark: true })).toBe('dark-magic');
+    expect(resolveThemeId({ mode: 'system', systemIsDark: false })).toBe('dark-magic-light');
+    expect(
+      resolveThemeId({
+        mode: 'light',
+        darkTheme: 'dark-magic-tokyo',
+        lightTheme: 'dark-magic-grimoire',
+        systemIsDark: true,
+      }),
+    ).toBe('dark-magic-grimoire');
+    expect(
+      resolveThemeId({
+        mode: 'dark',
+        darkTheme: 'dark-magic-nord',
+        lightTheme: 'dark-magic-moonmilk',
+        systemIsDark: false,
+      }),
+    ).toBe('dark-magic-nord');
   });
 });

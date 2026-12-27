@@ -1,19 +1,25 @@
 import { app, safeStorage } from 'electron';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AccountConfig } from '@gitpulse/core';
+import type { AccountConfig, ThemeId, ThemeMode } from '@gitpulse/core';
 
 export interface AppConfig {
   repos: string[];
   activeRepo?: string;
   pollIntervalSec: number;
   destroyOnClose: boolean;
+  themeMode?: ThemeMode;
+  darkTheme?: ThemeId;
+  lightTheme?: ThemeId;
 }
 
 const DEFAULT_CONFIG: AppConfig = {
   repos: [],
   pollIntervalSec: 60,
   destroyOnClose: true,
+  themeMode: 'system',
+  darkTheme: 'dark-magic',
+  lightTheme: 'dark-magic-light',
 };
 
 function getDataDir(): string {

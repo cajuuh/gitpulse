@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Plus, Trash2, X } from 'lucide-react';
+import { Check, KeyRound, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import {
+  getThemesByBase,
   parseRemoteUrl,
   type AccountConfig,
   type MergeRequest,
   type NotificationEvent,
   type ProviderType,
   type ProviderUser,
+  type ThemeId,
+  type ThemeMode,
 } from '@gitpulse/core';
 import type { RepoSnapshot } from '../../main/git.js';
 import type { AppConfig } from '../../main/store.js';
@@ -157,21 +160,31 @@ export const SettingsModal: React.FC<{
   const [name, setName] = useState('');
   const [baseUrl, setBaseUrl] = useState('https://gitlab.com');
   const [token, setToken] = useState('');
+  const [accountFeedback, setAccountFeedback] = useState<{ type: 'error' | 'ready'; text: string } | null>(null);
 
   const addAccount = () => {
-    if (!name.trim() || !token.trim()) return;
+    const trimmedToken = token.trim();
+    if (!trimmedToken) {
+      setAccountFeedback({ type: 'error', text: 'Paste a Personal Access Token before clicking Add.' });
+      return;
+    }
+    const label = name.trim() || (provider === 'gitlab' ? 'GitLab' : 'GitHub');
     setAccounts((prev) => [
       ...prev,
       {
         id: `${provider}-${Date.now()}`,
-        name: name.trim(),
+        name: label,
         provider,
         baseUrl: baseUrl.trim(),
-        token: token.trim(),
+        token: trimmedToken,
       },
     ]);
     setName('');
     setToken('');
+    setAccountFeedback({
+      type: 'ready',
+      text: `Added "${label}" PAT — click Save below to persist and poll MRs.`,
+    });
   };
 
   return (
@@ -182,23 +195,73 @@ export const SettingsModal: React.FC<{
           <X size={16} style={{ cursor: 'pointer' }} onClick={onClose} />
         </div>
         <div className="modal-body">
-          <div style={{ fontWeight: 600, fontSize: 12 }}>Connected Accounts (Encrypted in OS Keychain)</div>
-          {accounts.map((a) => (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ fontWeight: 600, fontSize: 12 }}>Connected Accounts (Encrypted in OS Keychain)</div>
+            <span className={`badge ${accounts.length > 0 ? 'badge-ready' : 'badge-review'}`}>
+              <KeyRound size={11} />
+              {accounts.length > 0 ? `${accounts.length} PAT Active` : 'No PAT'}
+            </span>
+          </div>
+
+          {accounts.length === 0 && (
             <div
-              key={a.id}
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 8, background: 'var(--bg-canvas)', borderRadius: 6 }}
+              style={{
+                padding: '8px 10px',
+                borderRadius: 6,
+                background: 'var(--bg-canvas)',
+                border: '1px dashed var(--border)',
+                fontSize: 11.5,
+                color: 'var(--text-muted)',
+              }}
             >
-              <div>
-                <div style={{ fontWeight: 600 }}>{a.name} ({a.provider})</div>
-                <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{a.baseUrl} {a.username ? `• @${a.username}` : ''}</div>
-              </div>
-              <Trash2
-                size={14}
-                style={{ cursor: 'pointer', color: 'var(--red)' }}
-                onClick={() => setAccounts((prev) => prev.filter((x) => x.id !== a.id))}
-              />
+              No Personal Access Token configured yet. Add a GitLab or GitHub PAT below to fetch MRs and notifications.
             </div>
-          ))}
+          )}
+
+          {accounts.map((a) => {
+            const masked = a.token.length >= 4 ? `••••${a.token.slice(-4)}` : '••••';
+            return (
+              <div
+                key={a.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '8px 10px',
+                  background: 'var(--bg-canvas)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 6,
+                  gap: 8,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span style={{ fontWeight: 600 }}>{a.name} ({a.provider})</span>
+                    <span className="badge badge-ready">
+                      <ShieldCheck size={10} /> PAT Active ({masked})
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    {a.baseUrl} {a.username ? `• @${a.username}` : ''}
+                  </div>
+                </div>
+                <Trash2
+                  size={14}
+                  style={{ cursor: 'pointer', color: 'var(--red)', flexShrink: 0 }}
+                  onClick={() => {
+                    setAccounts((prev) => prev.filter((x) => x.id !== a.id));
+                    setAccountFeedback({ type: 'ready', text: `Removed "${a.name}" — click Save to apply.` });
+                  }}
+                />
+              </div>
+            );
+          })}
+
+          {accountFeedback && (
+            <div className={`badge ${accountFeedback.type === 'error' ? 'badge-failed' : 'badge-ready'}`} style={{ padding: '4px 8px' }}>
+              {accountFeedback.text}
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <select
@@ -219,6 +282,85 @@ export const SettingsModal: React.FC<{
           <div style={{ display: 'flex', gap: 8 }}>
             <input className="input" type="password" placeholder="Personal Access Token" value={token} onChange={(e) => setToken(e.target.value)} />
             <button className="btn" onClick={addAccount}><Plus size={13} /> Add</button>
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontWeight: 600, fontSize: 12 }}>Appearance & Theme (gitmoire)</div>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12 }}>
+              <span>Theme Mode</span>
+              <select
+                className="select"
+                style={{ width: 170 }}
+                value={config.themeMode ?? 'system'}
+                onChange={(e) => setConfig({ ...config, themeMode: e.target.value as ThemeMode })}
+              >
+                <option value="system">System (Auto Light/Dark)</option>
+                <option value="dark">Always Dark</option>
+                <option value="light">Always Light</option>
+              </select>
+            </label>
+
+            <div>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 5 }}>Dark Theme</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                {getThemesByBase('dark').map((t) => {
+                  const selected = (config.darkTheme ?? 'dark-magic') === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="btn"
+                      onClick={() => setConfig({ ...config, darkTheme: t.id as ThemeId })}
+                      style={{
+                        justifyContent: 'space-between',
+                        padding: '5px 7px',
+                        fontSize: 11,
+                        borderColor: selected ? 'var(--accent)' : undefined,
+                        background: selected ? 'hsl(var(--primary) / 0.14)' : undefined,
+                      }}
+                    >
+                      <span>{t.label}</span>
+                      <span style={{ display: 'inline-flex', gap: 2 }}>
+                        {t.swatch.dots.map((dot, idx) => (
+                          <span key={idx} style={{ width: 6, height: 6, borderRadius: 99, background: dot }} />
+                        ))}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 5 }}>Light Theme</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+                {getThemesByBase('light').map((t) => {
+                  const selected = (config.lightTheme ?? 'dark-magic-light') === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="btn"
+                      onClick={() => setConfig({ ...config, lightTheme: t.id as ThemeId })}
+                      style={{
+                        justifyContent: 'space-between',
+                        padding: '5px 7px',
+                        fontSize: 11,
+                        borderColor: selected ? 'var(--accent)' : undefined,
+                        background: selected ? 'hsl(var(--primary) / 0.14)' : undefined,
+                      }}
+                    >
+                      <span>{t.label}</span>
+                      <span style={{ display: 'inline-flex', gap: 2 }}>
+                        {t.swatch.dots.map((dot, idx) => (
+                          <span key={idx} style={{ width: 6, height: 6, borderRadius: 99, background: dot }} />
+                        ))}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
