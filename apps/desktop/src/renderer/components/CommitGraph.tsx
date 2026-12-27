@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import type { GraphRow, MergeRequest } from '@gitpulse/core';
 
-const LANE_COLORS = ['#38bdf8', '#4ade80', '#fbbf24', '#f472b6', '#a78bfa', '#fb7185'];
-const ROW_HEIGHT = 36;
+const LANE_COLORS = ['#6cc5f5', '#b2ee9d', '#d2a3f8', '#da6797', '#c7c46b', '#7dd3fc'];
+const ROW_HEIGHT = 34;
 const LANE_WIDTH = 24;
 const PAD_LEFT = 18;
-const AVATAR_RADIUS = 10;
+const AVATAR_RADIUS = 9.5;
 
 interface CommitGraphProps {
   rows: GraphRow[];
@@ -146,7 +146,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
                 cx={cx}
                 cy={cy}
                 r={AVATAR_RADIUS}
-                fill="#222732"
+                fill="#13131e"
                 stroke={color}
                 strokeWidth={2}
               />
@@ -199,8 +199,9 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
               alignItems: 'center',
               gap: 8,
               cursor: 'pointer',
-              background: isSelected ? 'rgba(56, 189, 248, 0.14)' : 'transparent',
-              borderBottom: '1px solid rgba(255,255,255,0.03)',
+              background: isSelected ? 'hsla(200, 87.3%, 69%, 0.09)' : 'transparent',
+              borderLeft: isSelected ? '2px solid var(--accent)' : '2px solid transparent',
+              borderBottom: '1px solid rgba(255,255,255,0.025)',
             }}
           >
             {row.commit.refs.slice(0, 3).map((ref) => {
@@ -245,14 +246,24 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
                 color: 'var(--text-primary)',
+                fontSize: 12.5,
               }}
             >
               {row.commit.message}
             </span>
+            <span
+              className="mono"
+              style={{ color: 'var(--text-muted)', fontSize: 11, whiteSpace: 'nowrap' }}
+            >
+              {row.commit.hash.slice(0, 7)}
+            </span>
             <span style={{ color: 'var(--text-secondary)', fontSize: 11.5, whiteSpace: 'nowrap' }}>
               {row.commit.authorName}
             </span>
-            <span style={{ color: 'var(--text-muted)', fontSize: 11, width: 36, textAlign: 'right' }}>
+            <span
+              className="mono"
+              style={{ color: 'var(--text-muted)', fontSize: 11, width: 38, textAlign: 'right' }}
+            >
               {formatTime(row.commit.timestamp)}
             </span>
           </div>
