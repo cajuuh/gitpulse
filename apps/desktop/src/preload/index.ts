@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import type {
   AccountConfig,
   CreateMergeRequestInput,
@@ -39,6 +39,7 @@ export interface GitPulseBridge {
   addComment: (accountId: string, projectId: string, iid: number, body: string) => Promise<MergeRequestComment>;
   markAllNotificationsRead: () => Promise<NotificationEvent[]>;
   openExternal: (url: string) => Promise<void>;
+  setZoomFactor: (factor: number) => void;
   onMRsUpdated: (cb: (data: { mergeRequests: MergeRequest[]; notifications: NotificationEvent[] }) => void) => () => void;
 }
 
@@ -73,6 +74,10 @@ const bridge: GitPulseBridge = {
   addComment: (accountId, projectId, iid, body) => ipcRenderer.invoke('mr:addComment', accountId, projectId, iid, body),
   markAllNotificationsRead: () => ipcRenderer.invoke('notifications:markAllRead'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  setZoomFactor: (factor) => {
+    const clamped = Math.min(1.75, Math.max(0.85, Number(factor) || 1.1));
+    webFrame.setZoomFactor(clamped);
+  },
   onMRsUpdated: (cb) => {
     const handler = (_e: Electron.IpcRendererEvent, data: { mergeRequests: MergeRequest[]; notifications: NotificationEvent[] }) =>
       cb(data);

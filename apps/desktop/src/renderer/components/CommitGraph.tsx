@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { GitBranch, Search, X } from 'lucide-react';
+import { Icon } from './Icon.js';
 import type { GraphRow, MergeRequest } from '@gitpulse/core';
 
 const LANE_COLORS = [
@@ -198,7 +198,8 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
         </div>
 
         <div className="graph-search-wrap" style={{ position: 'relative', width: 240 }}>
-          <Search
+          <Icon
+            name="search"
             size={12}
             style={{
               position: 'absolute',
@@ -222,8 +223,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
             onChange={(e) => setSearchQuery(e.target.value)}
           />
           {searchQuery && (
-            <X
-              size={12}
+            <span
               onClick={() => setSearchQuery('')}
               style={{
                 position: 'absolute',
@@ -232,8 +232,11 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
                 transform: 'translateY(-50%)',
                 color: 'var(--text-muted)',
                 cursor: 'pointer',
+                display: 'inline-flex',
               }}
-            />
+            >
+              <Icon name="x" size={12} />
+            </span>
           )}
         </div>
       </div>
@@ -495,7 +498,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    <GitBranch size={10} />
+                    <Icon name="git-branch" size={10} />
                     {ref}
                   </span>
                   {mr && (

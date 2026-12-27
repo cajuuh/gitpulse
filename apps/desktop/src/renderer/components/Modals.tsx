@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, KeyRound, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Icon, ProviderIcon } from './Icon.js';
 import {
   getThemesByBase,
   parseRemoteUrl,
@@ -72,7 +72,9 @@ export const CreateMRModal: React.FC<{
       <div className="modal">
         <div className="modal-header">
           <span>Create Merge / Pull Request</span>
-          <X size={16} style={{ cursor: 'pointer' }} onClick={onClose} />
+          <span style={{ cursor: 'pointer', display: 'inline-flex' }} onClick={onClose}>
+            <Icon name="x" size={16} />
+          </span>
         </div>
         <form className="modal-body" onSubmit={(e) => void handleSubmit(e)}>
           {error && <div className="badge badge-failed">{error}</div>}
@@ -129,7 +131,7 @@ export const CreateMRModal: React.FC<{
                     style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 6px', cursor: 'pointer', fontSize: 12 }}
                   >
                     <span>{m.name} (@{m.username})</span>
-                    {selected && <Check size={13} color="var(--green)" />}
+                    {selected && <Icon name="check" size={13} style={{ color: 'var(--green)' }} />}
                   </div>
                 );
               })}
@@ -187,18 +189,25 @@ export const SettingsModal: React.FC<{
     });
   };
 
+  const handleClose = () => {
+    window.gitpulse.setZoomFactor(initialConfig.uiScale ?? 1.1);
+    onClose();
+  };
+
   return (
-    <div className="modal-backdrop">
-      <div className="modal">
+    <div className="modal-backdrop" onClick={handleClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <span>Accounts & Lightweight Settings</span>
-          <X size={16} style={{ cursor: 'pointer' }} onClick={onClose} />
+          <span style={{ cursor: 'pointer', display: 'inline-flex' }} onClick={handleClose}>
+            <Icon name="x" size={16} />
+          </span>
         </div>
         <div className="modal-body">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ fontWeight: 600, fontSize: 12 }}>Connected Accounts (Encrypted in OS Keychain)</div>
             <span className={`badge ${accounts.length > 0 ? 'badge-ready' : 'badge-review'}`}>
-              <KeyRound size={11} />
+              <Icon name="key" size={11} />
               {accounts.length > 0 ? `${accounts.length} PAT Active` : 'No PAT'}
             </span>
           </div>
@@ -236,23 +245,27 @@ export const SettingsModal: React.FC<{
               >
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 600 }}>{a.name} ({a.provider})</span>
+                    <span style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <ProviderIcon provider={a.provider} size={14} />
+                      {a.name} ({a.provider})
+                    </span>
                     <span className="badge badge-ready">
-                      <ShieldCheck size={10} /> PAT Active ({masked})
+                      <Icon name="shield-check" size={10} /> PAT Active ({masked})
                     </span>
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                     {a.baseUrl} {a.username ? `• @${a.username}` : ''}
                   </div>
                 </div>
-                <Trash2
-                  size={14}
-                  style={{ cursor: 'pointer', color: 'var(--red)', flexShrink: 0 }}
+                <span
+                  style={{ cursor: 'pointer', color: 'var(--red)', flexShrink: 0, display: 'inline-flex' }}
                   onClick={() => {
                     setAccounts((prev) => prev.filter((x) => x.id !== a.id));
                     setAccountFeedback({ type: 'ready', text: `Removed "${a.name}" — click Save to apply.` });
                   }}
-                />
+                >
+                  <Icon name="trash" size={14} />
+                </span>
               </div>
             );
           })}
@@ -281,7 +294,7 @@ export const SettingsModal: React.FC<{
           <input className="input" placeholder="Base URL" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
           <div style={{ display: 'flex', gap: 8 }}>
             <input className="input" type="password" placeholder="Personal Access Token" value={token} onChange={(e) => setToken(e.target.value)} />
-            <button className="btn" onClick={addAccount}><Plus size={13} /> Add</button>
+            <button className="btn" onClick={addAccount}><Icon name="plus" size={13} /> Add</button>
           </div>
 
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -361,6 +374,68 @@ export const SettingsModal: React.FC<{
                 })}
               </div>
             </div>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <span style={{ fontSize: 12 }}>Font & UI Scale (Accessibility)</span>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-icon"
+                    title="Decrease font size (Ctrl+-)"
+                    onClick={() => {
+                      const next = Math.round(Math.max(0.85, (config.uiScale ?? 1.1) - 0.1) * 100) / 100;
+                      setConfig({ ...config, uiScale: next });
+                      window.gitpulse.setZoomFactor(next);
+                    }}
+                  >
+                    <Icon name="minus" size={12} />
+                  </button>
+                  <span className="mono" style={{ minWidth: 44, textAlign: 'center', fontSize: 12, fontWeight: 600 }}>
+                    {Math.round((config.uiScale ?? 1.1) * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-icon"
+                    title="Increase font size (Ctrl+=)"
+                    onClick={() => {
+                      const next = Math.round(Math.min(1.75, (config.uiScale ?? 1.1) + 0.1) * 100) / 100;
+                      setConfig({ ...config, uiScale: next });
+                      window.gitpulse.setZoomFactor(next);
+                    }}
+                  >
+                    <Icon name="plus" size={12} />
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 5 }}>
+                {[1, 1.1, 1.25, 1.4, 1.5, 1.75].map((preset) => {
+                  const selected = Math.abs((config.uiScale ?? 1.1) - preset) < 0.01;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setConfig({ ...config, uiScale: preset });
+                        window.gitpulse.setZoomFactor(preset);
+                      }}
+                      style={{
+                        justifyContent: 'center',
+                        padding: '4px 6px',
+                        fontSize: 11,
+                        borderColor: selected ? 'var(--accent)' : undefined,
+                        background: selected ? 'hsl(var(--primary) / 0.14)' : undefined,
+                      }}
+                    >
+                      {Math.round(preset * 100)}%
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                Shortcuts: Ctrl/Cmd + = (larger), Ctrl/Cmd + - (smaller), Ctrl/Cmd + 0 (reset)
+              </div>
+            </div>
           </div>
 
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -413,7 +488,9 @@ export const NotificationsModal: React.FC<{
         <span>Notifications ({notifications.filter((n) => !n.read).length} unread)</span>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <button className="btn" onClick={onMarkAllRead}>Mark all read</button>
-          <X size={16} style={{ cursor: 'pointer' }} onClick={onClose} />
+          <span style={{ cursor: 'pointer', display: 'inline-flex' }} onClick={onClose}>
+            <Icon name="x" size={16} />
+          </span>
         </div>
       </div>
       <div className="modal-body">
