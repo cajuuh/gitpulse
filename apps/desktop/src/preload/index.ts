@@ -38,8 +38,16 @@ export interface GitPulseBridge {
   mergeMR: (accountId: string, projectId: string, iid: number) => Promise<void>;
   listComments: (accountId: string, projectId: string, iid: number) => Promise<MergeRequestComment[]>;
   addComment: (accountId: string, projectId: string, iid: number, body: string) => Promise<MergeRequestComment>;
+  resolveThread: (
+    accountId: string,
+    projectId: string,
+    iid: number,
+    threadId: string,
+    resolved: boolean,
+  ) => Promise<void>;
   markAllNotificationsRead: () => Promise<NotificationEvent[]>;
   openExternal: (url: string) => Promise<void>;
+  copyText: (text: string) => Promise<void>;
   setZoomFactor: (factor: number) => void;
   onMRsUpdated: (cb: (data: { mergeRequests: MergeRequest[]; notifications: NotificationEvent[] }) => void) => () => void;
 }
@@ -75,8 +83,11 @@ const bridge: GitPulseBridge = {
   mergeMR: (accountId, projectId, iid) => ipcRenderer.invoke('mr:merge', accountId, projectId, iid),
   listComments: (accountId, projectId, iid) => ipcRenderer.invoke('mr:comments', accountId, projectId, iid),
   addComment: (accountId, projectId, iid, body) => ipcRenderer.invoke('mr:addComment', accountId, projectId, iid, body),
+  resolveThread: (accountId, projectId, iid, threadId, resolved) =>
+    ipcRenderer.invoke('mr:resolveThread', accountId, projectId, iid, threadId, resolved),
   markAllNotificationsRead: () => ipcRenderer.invoke('notifications:markAllRead'),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  copyText: (text) => ipcRenderer.invoke('clipboard:writeText', text),
   setZoomFactor: (factor) => {
     const clamped = Math.min(1.75, Math.max(0.85, Number(factor) || 1.1));
     webFrame.setZoomFactor(clamped);

@@ -234,14 +234,10 @@ export class GitHubProvider implements GitProvider {
     return this.enrichPullRequest(raw, input.projectId);
   }
 
-  async setDraft(projectId: string, iid: number, draft: boolean): Promise<MergeRequest> {
-    const pr = await this.request<{ node_id: string }>(`/repos/${projectId}/pulls/${iid}`);
+  private async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
     const graphqlUrl = this.apiBase.endsWith('/api/v3')
       ? this.apiBase.replace(/\/api\/v3$/, '/api/graphql')
       : `${this.apiBase}/graphql`;
-    const mutation = draft
-      ? 'mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } } }'
-      : 'mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }';
 
     const res = await fetch(graphqlUrl, {
       method: 'POST',
@@ -249,16 +245,26 @@ export class GitHubProvider implements GitProvider {
         Authorization: `Bearer ${this.token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ query: mutation, variables: { id: pr.node_id } }),
+      body: JSON.stringify({ query, variables }),
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new Error(`GitHub GraphQL ${res.status}: ${text || res.statusText}`);
     }
-    const json = (await res.json()) as { errors?: Array<{ message: string }> };
+    const json = (await res.json()) as { data?: T; errors?: Array<{ message: string }> };
     if (json.errors?.length) {
       throw new Error(`GitHub GraphQL error: ${json.errors.map((e) => e.message).join('; ')}`);
     }
+    return json.data as T;
+  }
+
+  async setDraft(projectId: string, iid: number, draft: boolean): Promise<MergeRequest> {
+    const pr = await this.request<{ node_id: string }>(`/repos/${projectId}/pulls/${iid}`);
+    const mutation = draft
+      ? 'mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } } }'
+      : 'mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }';
+
+    await this.graphql(mutation, { id: pr.node_id });
     return this.getMergeRequest(projectId, iid);
   }
 
@@ -299,7 +305,9 @@ export class GitHubProvider implements GitProvider {
     const isBotUser = (u?: GitHubUserRaw | null) =>
       Boolean(u && (u.type === 'Bot' || u.login.endsWith('[bot]')));
 
-    const [issueComments, inlineComments, reviews] = await Promise.all([
+    const [owner, name] = projectId.split('/');
+
+    const [issueComments, inlineComments, reviews, reviewThreads] = await Promise.all([
       this.request<
         Array<{ id: number; user: GitHubUserRaw; body: string; created_at: string }>
       >(`/repos/${projectId}/issues/${iid}/comments?per_page=100`),
@@ -317,7 +325,53 @@ export class GitHubProvider implements GitProvider {
       this.request<GitHubReviewRaw[]>(
         `/repos/${projectId}/pulls/${iid}/reviews?per_page=100`,
       ).catch(() => []),
+      owner && name
+        ? this.graphql<{
+            repository?: {
+              pullRequest?: {
+                reviewThreads?: {
+                  nodes?: Array<{
+                    id: string;
+                    isResolved: boolean;
+                    comments?: { nodes?: Array<{ databaseId?: number | null }> };
+                  }>;
+                };
+              };
+            };
+          }>(
+            `query($owner: String!, $name: String!, $number: Int!) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $number) {
+                  reviewThreads(first: 100) {
+                    nodes {
+                      id
+                      isResolved
+                      comments(first: 50) {
+                        nodes { databaseId }
+                      }
+                    }
+                  }
+                }
+              }
+            }`,
+            { owner, name, number: iid },
+          )
+            .then((d) => d?.repository?.pullRequest?.reviewThreads?.nodes ?? [])
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
+
+    const threadByCommentId = new Map<number, { threadId: string; resolved: boolean }>();
+    for (const thread of reviewThreads) {
+      for (const c of thread.comments?.nodes ?? []) {
+        if (typeof c.databaseId === 'number') {
+          threadByCommentId.set(c.databaseId, {
+            threadId: thread.id,
+            resolved: Boolean(thread.isResolved),
+          });
+        }
+      }
+    }
 
     const combined: MergeRequestComment[] = [
       ...issueComments.map((c) => ({
@@ -328,16 +382,22 @@ export class GitHubProvider implements GitProvider {
         isBot: isBotUser(c.user),
         kind: 'comment' as const,
       })),
-      ...inlineComments.map((c) => ({
-        id: `inline-${c.id}`,
-        author: mapUser(c.user),
-        body: c.body,
-        createdAt: c.created_at,
-        filePath: c.path,
-        line: c.line ?? c.original_line ?? undefined,
-        isBot: isBotUser(c.user),
-        kind: 'inline' as const,
-      })),
+      ...inlineComments.map((c) => {
+        const thread = threadByCommentId.get(c.id);
+        return {
+          id: `inline-${c.id}`,
+          author: mapUser(c.user),
+          body: c.body,
+          createdAt: c.created_at,
+          filePath: c.path,
+          line: c.line ?? c.original_line ?? undefined,
+          isBot: isBotUser(c.user),
+          kind: 'inline' as const,
+          threadId: thread?.threadId,
+          resolvable: Boolean(thread),
+          resolved: thread ? thread.resolved : undefined,
+        };
+      }),
       ...reviews
         .filter((r) => Boolean(r.body && r.body.trim().length > 0))
         .map((r) => ({
@@ -353,6 +413,18 @@ export class GitHubProvider implements GitProvider {
     return combined.sort(
       (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
     );
+  }
+
+  async resolveThread(
+    _projectId: string,
+    _iid: number,
+    threadId: string,
+    resolved: boolean,
+  ): Promise<void> {
+    const mutation = resolved
+      ? 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }'
+      : 'mutation($id: ID!) { unresolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }';
+    await this.graphql(mutation, { id: threadId });
   }
 
   async addComment(projectId: string, iid: number, body: string): Promise<MergeRequestComment> {

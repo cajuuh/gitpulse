@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Icon, ProviderIcon } from './Icon.js';
+import { MarkdownBody } from './MarkdownBody.js';
 import type {
   GraphRow,
   MergeRequest,
@@ -45,10 +46,53 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [memberResults, setMemberResults] = useState<ProviderUser[]>([]);
   const [showTagger, setShowTagger] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [resolvingThreadId, setResolvingThreadId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (mode === 'mr' && selectedMR) {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setCopiedLink(false);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    const handleToggleResolveThread = async (threadId: string, nextResolved: boolean) => {
+    if (!selectedMR) return;
+    setResolvingThreadId(threadId);
+    setActionError(null);
+    const prevComments = comments;
+    setComments((prev) =>
+      prev.map((c) => (c.threadId === threadId ? { ...c, resolved: nextResolved } : c)),
+    );
+    try {
+      await window.gitpulse.resolveThread(
+        selectedMR.accountId,
+        selectedMR.projectId,
+        selectedMR.iid,
+        threadId,
+        nextResolved,
+      );
+      const data = await window.gitpulse.pollMRsNow();
+      const fresh = data.mergeRequests.find((m) => m.key === selectedMR.key);
+      if (fresh) onMRUpdated(fresh);
+    } catch (err) {
+      setComments(prevComments);
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResolvingThreadId(null);
+    }
+  };
+
+  if (mode === 'mr' && selectedMR) {
       let cancelled = false;
       setCommentsLoading(true);
       setActionError(null);
@@ -158,6 +202,52 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     }
   };
 
+  const handleCopyMRLink = async () => {
+    if (!selectedMR?.webUrl) return;
+    try {
+      if (window.gitpulse.copyText) {
+        await window.gitpulse.copyText(selectedMR.webUrl);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(selectedMR.webUrl);
+      }
+      setCopiedLink(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedLink(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      setActionError('Failed to copy MR link to clipboard.');
+    }
+  };
+
+  const handleToggleResolveThread = async (threadId: string, nextResolved: boolean) => {
+    if (!selectedMR) return;
+    setResolvingThreadId(threadId);
+    setActionError(null);
+    const prevComments = comments;
+    setComments((prev) =>
+      prev.map((c) => (c.threadId === threadId ? { ...c, resolved: nextResolved } : c)),
+    );
+    try {
+      await window.gitpulse.resolveThread(
+        selectedMR.accountId,
+        selectedMR.projectId,
+        selectedMR.iid,
+        threadId,
+        nextResolved,
+      );
+      const data = await window.gitpulse.pollMRsNow();
+      const fresh = data.mergeRequests.find((m) => m.key === selectedMR.key);
+      if (fresh) onMRUpdated(fresh);
+    } catch (err) {
+      setComments(prevComments);
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResolvingThreadId(null);
+    }
+  };
+
   if (mode === 'mr' && selectedMR) {
     const pipelineBadgeClass =
       selectedMR.pipelineStatus === 'success'
@@ -207,13 +297,24 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <span>{selectedMR.targetBranch}</span>
               </div>
             </div>
-            <button
-              className="btn btn-icon"
-              onClick={() => window.gitpulse.openExternal(selectedMR.webUrl)}
-              title="Open in browser"
-            >
-              <Icon name="external-link" size={13} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+              <button
+                className={`btn btn-icon ${copiedLink ? 'btn-success' : ''}`}
+                onClick={() => void handleCopyMRLink()}
+                title={copiedLink ? 'Link copied!' : 'Copy MR link'}
+                aria-label={copiedLink ? 'MR link copied' : 'Copy MR link'}
+              >
+                <Icon name={copiedLink ? 'check' : 'copy'} size={13} />
+              </button>
+              <button
+                className="btn btn-icon"
+                onClick={() => window.gitpulse.openExternal(selectedMR.webUrl)}
+                title="Open in browser"
+                aria-label="Open MR in browser"
+              >
+                <Icon name="external-link" size={13} />
+              </button>
+            </div>
           </div>
 
           {/* Pipeline & Approvals Status Card */}
@@ -439,10 +540,59 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             )}
           </div>
 
-          {/* Comments */}
+          {/* Comments & Discussion Threads */}
           {(() => {
+            interface CommentThread {
+              id: string;
+              threadId?: string;
+              resolvable: boolean;
+              resolved?: boolean;
+              filePath?: string;
+              line?: number;
+              comments: MergeRequestComment[];
+            }
+
+            const threads: CommentThread[] = [];
+            const threadById = new Map<string, CommentThread>();
+            for (const c of comments) {
+              if (c.threadId) {
+                let existing = threadById.get(c.threadId);
+                if (!existing) {
+                  existing = {
+                    id: `thread-${c.threadId}`,
+                    threadId: c.threadId,
+                    resolvable: Boolean(c.resolvable),
+                    resolved: c.resolved,
+                    filePath: c.filePath,
+                    line: c.line,
+                    comments: [],
+                  };
+                  threadById.set(c.threadId, existing);
+                  threads.push(existing);
+                } else {
+                  if (c.resolvable) existing.resolvable = true;
+                  if (typeof c.resolved === 'boolean') existing.resolved = c.resolved;
+                  if (!existing.filePath && c.filePath) {
+                    existing.filePath = c.filePath;
+                    existing.line = c.line;
+                  }
+                }
+                existing.comments.push(c);
+              } else {
+                threads.push({
+                  id: `single-${c.id}`,
+                  resolvable: false,
+                  resolved: c.resolved,
+                  filePath: c.filePath,
+                  line: c.line,
+                  comments: [c],
+                });
+              }
+            }
+
             const botCount = comments.filter((c) => c.isBot).length;
-            const unresolvedCount = comments.filter((c) => c.resolved === false).length;
+            const unresolvedCount = threads.filter((t) => t.resolvable && t.resolved === false).length;
+            const resolvedCount = threads.filter((t) => t.resolvable && t.resolved === true).length;
             const formatCommentTime = (iso: string) => {
               const ms = Date.now() - new Date(iso).getTime();
               if (Number.isNaN(ms)) return '';
@@ -473,64 +623,141 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         {unresolvedCount} Unresolved
                       </span>
                     )}
+                    {resolvedCount > 0 && (
+                      <span className="badge badge-ready">
+                        {resolvedCount} Resolved
+                      </span>
+                    )}
                   </div>
                 </div>
                 {commentsLoading ? (
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading comments...</div>
-                ) : comments.length === 0 ? (
+                ) : threads.length === 0 ? (
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No comments yet.</div>
                 ) : (
-                  comments.map((c) => (
-                    <div key={c.id} className="inspector-card" style={{ padding: 8, fontSize: 12 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 600, color: c.isBot ? 'var(--purple)' : 'var(--accent)', fontSize: 11.5 }}>
-                            {c.author.name}
-                          </span>
-                          {c.isBot && (
-                            <span className="badge badge-review" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 9.5, padding: '0 4px' }}>
-                              <Icon name="robot" size={9} /> AI
-                            </span>
-                          )}
-                          {c.kind === 'review' && (
-                            <span className="badge" style={{ fontSize: 9.5, padding: '0 4px', background: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}>
-                              Review
-                            </span>
-                          )}
-                          {c.resolved === false && (
-                            <span className="badge badge-failed" style={{ fontSize: 9.5, padding: '0 4px' }}>
-                              Unresolved
-                            </span>
-                          )}
-                        </div>
-                        <span
-                          style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}
-                          title={new Date(c.createdAt).toLocaleString()}
-                        >
-                          {formatCommentTime(c.createdAt)}
-                        </span>
+                  threads.map((thread) => {
+                    const isResolved = thread.resolved === true;
+                    const isResolving = Boolean(thread.threadId && resolvingThreadId === thread.threadId);
+                    return (
+                      <div
+                        key={thread.id}
+                        className="inspector-card"
+                        style={{
+                          padding: 8,
+                          fontSize: 12,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          opacity: isResolved ? 0.8 : 1,
+                        }}
+                      >
+                        {(thread.filePath || (thread.resolvable && thread.threadId)) && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                              flexWrap: 'wrap',
+                              paddingBottom: 6,
+                              borderBottom: '1px solid var(--border-subtle)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flex: 1 }}>
+                              {thread.filePath ? (
+                                <span
+                                  className="mono"
+                                  style={{
+                                    fontSize: 10.5,
+                                    color: 'var(--text-secondary)',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                  title={`${thread.filePath}${thread.line ? `:${thread.line}` : ''}`}
+                                >
+                                  <Icon name="file" size={10} style={{ marginRight: 4 }} />
+                                  {thread.filePath}
+                                  {thread.line ? `:${thread.line}` : ''}
+                                </span>
+                              ) : (
+                                <span className="section-label" style={{ fontSize: 9.5 }}>
+                                  Thread
+                                </span>
+                              )}
+                            </div>
+                            {thread.resolvable && thread.threadId && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                                {isResolved ? (
+                                  <span className="badge badge-ready" style={{ fontSize: 9.5, padding: '0 5px' }}>
+                                    <Icon name="circle-check" size={10} /> Resolved
+                                  </span>
+                                ) : (
+                                  <span className="badge badge-failed" style={{ fontSize: 9.5, padding: '0 5px' }}>
+                                    Unresolved
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  className={`btn ${isResolved ? '' : 'btn-success'}`}
+                                  style={{ padding: '1px 7px', fontSize: 10.5, height: 22 }}
+                                  disabled={isResolving}
+                                  onClick={() => void handleToggleResolveThread(thread.threadId!, !isResolved)}
+                                  title={isResolved ? 'Reopen / unresolve this thread' : 'Mark this thread as resolved'}
+                                >
+                                  <Icon name={isResolved ? 'circle-x' : 'circle-check'} size={11} />
+                                  <span>
+                                    {isResolving
+                                      ? isResolved
+                                        ? 'Reopening...'
+                                        : 'Resolving...'
+                                      : isResolved
+                                        ? 'Unresolve'
+                                        : 'Resolve'}
+                                  </span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {thread.comments.map((c, idx) => (
+                          <div
+                            key={c.id}
+                            style={
+                              idx > 0
+                                ? { borderTop: '1px solid var(--border-subtle)', paddingTop: 7 }
+                                : undefined
+                            }
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' }}>
+                                <span style={{ fontWeight: 600, color: c.isBot ? 'var(--purple)' : 'var(--accent)', fontSize: 11.5 }}>
+                                  {c.author.name}
+                                </span>
+                                {c.isBot && (
+                                  <span className="badge badge-review" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 9.5, padding: '0 4px' }}>
+                                    <Icon name="robot" size={9} /> AI
+                                  </span>
+                                )}
+                                {c.kind === 'review' && (
+                                  <span className="badge" style={{ fontSize: 9.5, padding: '0 4px', background: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}>
+                                    Review
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}
+                                title={new Date(c.createdAt).toLocaleString()}
+                              >
+                                {formatCommentTime(c.createdAt)}
+                              </span>
+                            </div>
+                            <MarkdownBody content={c.body} baseUrl={selectedMR.webUrl} collapsible />
+                          </div>
+                        ))}
                       </div>
-                      {c.filePath && (
-                        <div
-                          className="mono"
-                          style={{
-                            fontSize: 10.5,
-                            color: 'var(--text-secondary)',
-                            marginBottom: 4,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                          title={`${c.filePath}${c.line ? `:${c.line}` : ''}`}
-                        >
-                          <Icon name="file" size={10} style={{ marginRight: 4 }} />
-                          {c.filePath}
-                          {c.line ? `:${c.line}` : ''}
-                        </div>
-                      )}
-                      <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-primary)', lineHeight: 1.4 }}>{c.body}</div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
                 <div style={{ display: 'flex', gap: 6 }}>
                   <input

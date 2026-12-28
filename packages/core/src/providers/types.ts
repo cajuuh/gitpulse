@@ -35,6 +35,7 @@ export interface GitProvider {
   mergeMergeRequest(projectId: string, iid: number, options?: MergeOptions): Promise<void>;
   listComments(projectId: string, iid: number): Promise<MergeRequestComment[]>;
   addComment(projectId: string, iid: number, body: string): Promise<MergeRequestComment>;
+  resolveThread(projectId: string, iid: number, threadId: string, resolved: boolean): Promise<void>;
   getMergeRequestDiffs(projectId: string, iid: number): Promise<MergeRequestDiffFile[]>;
   getCommitHistory(projectId: string, branch?: string, limit?: number): Promise<CommitNode[]>;
 }

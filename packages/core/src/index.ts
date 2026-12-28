@@ -6,3 +6,4 @@ export * from './providers/factory.js';
 export * from './notifications/engine.js';
 export * from './graph/layout.js';
 export * from './theme/index.js';
+export * from './markdown/index.js';
