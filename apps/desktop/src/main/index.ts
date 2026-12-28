@@ -505,6 +505,17 @@ app.whenReady().then(() => {
   void pollAllAccounts();
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(sig, () => {
+    isQuitting = true;
+    app.quit();
+  });
+}
+
 app.on('window-all-closed', () => {
   // Intentionally keep tray daemon alive
 });
