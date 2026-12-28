@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { NotificationEngine } from '../src/notifications/engine.js';
 import { buildCommitGraph } from '../src/graph/layout.js';
+import { GitLabProvider } from '../src/providers/gitlab.js';
 import { parseRemoteUrl } from '../src/providers/types.js';
 import { THEMES, getThemesByBase, resolveThemeId } from '../src/theme/index.js';
 import type { CommitNode, MergeRequest } from '../src/types/index.js';
@@ -131,5 +132,85 @@ describe('theme design system', () => {
         systemIsDark: false,
       }),
     ).toBe('dark-magic-nord');
+  });
+});
+
+describe('GitLabProvider discussions & thread resolution', () => {
+  it('fetches discussion threads with threadId/resolvable/resolved and calls PUT to resolve', async () => {
+    const originalFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : undefined });
+
+      if (url.endsWith('/discussions?per_page=100')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'disc-1',
+              individual_note: false,
+              notes: [
+                {
+                  id: 101,
+                  author: { id: 7, username: 'duo-bot', name: 'GitLab Duo', bot: true },
+                  body: '**Suggestion**: simplify this check.',
+                  created_at: '2026-12-28T10:00:00Z',
+                  system: false,
+                  resolvable: true,
+                  resolved: false,
+                  position: { new_path: 'src/app.ts', new_line: 42 },
+                },
+                {
+                  id: 102,
+                  author: { id: 1, username: 'pedro', name: 'Pedro' },
+                  body: 'Fixed in latest commit.',
+                  created_at: '2026-12-28T10:05:00Z',
+                  system: false,
+                  resolvable: true,
+                  resolved: false,
+                },
+              ],
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response(JSON.stringify({ id: 'disc-1', resolved: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new GitLabProvider({
+        id: 'acc-gl',
+        name: 'GitLab',
+        provider: 'gitlab',
+        baseUrl: 'https://gitlab.example.com',
+        token: 'tok-test',
+      });
+
+      const comments = await provider.listComments('10', 42);
+      expect(comments).toHaveLength(2);
+      expect(comments[0].threadId).toBe('disc-1');
+      expect(comments[0].resolvable).toBe(true);
+      expect(comments[0].resolved).toBe(false);
+      expect(comments[0].isBot).toBe(true);
+      expect(comments[0].filePath).toBe('src/app.ts');
+      expect(comments[0].line).toBe(42);
+      expect(comments[1].threadId).toBe('disc-1');
+
+      await provider.resolveThread('10', 42, 'disc-1', true);
+      expect(calls[1]).toEqual({
+        url: 'https://gitlab.example.com/api/v4/projects/10/merge_requests/42/discussions/disc-1',
+        method: 'PUT',
+        body: JSON.stringify({ resolved: true }),
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

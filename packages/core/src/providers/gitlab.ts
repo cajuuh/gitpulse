@@ -280,38 +280,75 @@ export class GitLabProvider implements GitProvider {
 
   async listComments(projectId: string, iid: number): Promise<MergeRequestComment[]> {
     const pid = encodeURIComponent(projectId);
-    const raw = await this.request<
+    const discussions = await this.request<
       Array<{
-        id: number;
-        author: GitLabUserRaw;
-        body: string;
-        created_at: string;
-        system: boolean;
-        resolvable?: boolean;
-        resolved?: boolean;
-        position?: {
-          new_path?: string;
-          old_path?: string;
-          new_line?: number | null;
-          old_line?: number | null;
-        } | null;
+        id: string;
+        individual_note: boolean;
+        notes: Array<{
+          id: number;
+          author: GitLabUserRaw;
+          body: string;
+          created_at: string;
+          system: boolean;
+          resolvable?: boolean;
+          resolved?: boolean;
+          resolved_by?: GitLabUserRaw | null;
+          position?: {
+            new_path?: string;
+            old_path?: string;
+            new_line?: number | null;
+            old_line?: number | null;
+          } | null;
+        }>;
       }>
-    >(`/projects/${pid}/merge_requests/${iid}/notes?sort=asc&per_page=100`);
+    >(`/projects/${pid}/merge_requests/${iid}/discussions?per_page=100`);
 
-    return raw
-      .filter((n) => !n.system)
-      .map((n) => ({
-        id: String(n.id),
-        author: mapUser(n.author),
-        body: n.body,
-        createdAt: n.created_at,
-        system: n.system,
-        filePath: n.position?.new_path ?? n.position?.old_path ?? undefined,
-        line: n.position?.new_line ?? n.position?.old_line ?? undefined,
-        isBot: Boolean(n.author.bot) || n.author.username.endsWith('[bot]'),
-        kind: n.position ? ('inline' as const) : ('comment' as const),
-        resolved: n.resolvable ? Boolean(n.resolved) : undefined,
-      }));
+    const comments: MergeRequestComment[] = [];
+    for (const d of discussions) {
+      const userNotes = (d.notes ?? []).filter((n) => !n.system);
+      if (userNotes.length === 0) continue;
+
+      const resolvableNotes = userNotes.filter((n) => n.resolvable);
+      const threadResolvable = resolvableNotes.length > 0;
+      const threadResolved = threadResolvable
+        ? resolvableNotes.every((n) => Boolean(n.resolved))
+        : undefined;
+      const resolvedByRaw = resolvableNotes.find((n) => n.resolved_by)?.resolved_by;
+
+      for (const n of userNotes) {
+        comments.push({
+          id: String(n.id),
+          author: mapUser(n.author),
+          body: n.body,
+          createdAt: n.created_at,
+          system: n.system,
+          filePath: n.position?.new_path ?? n.position?.old_path ?? undefined,
+          line: n.position?.new_line ?? n.position?.old_line ?? undefined,
+          isBot: Boolean(n.author.bot) || n.author.username.endsWith('[bot]'),
+          kind: n.position ? ('inline' as const) : ('comment' as const),
+          threadId: d.id,
+          resolvable: threadResolvable,
+          resolved: threadResolved,
+          resolvedBy: resolvedByRaw ? mapUser(resolvedByRaw) : undefined,
+        });
+      }
+    }
+
+    return comments;
+  }
+
+  async resolveThread(
+    projectId: string,
+    iid: number,
+    threadId: string,
+    resolved: boolean,
+  ): Promise<void> {
+    const pid = encodeURIComponent(projectId);
+    const did = encodeURIComponent(threadId);
+    await this.request(`/projects/${pid}/merge_requests/${iid}/discussions/${did}`, {
+      method: 'PUT',
+      body: JSON.stringify({ resolved }),
+    });
   }
 
   async addComment(projectId: string, iid: number, body: string): Promise<MergeRequestComment> {

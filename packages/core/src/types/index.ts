@@ -69,7 +69,10 @@ export interface MergeRequestComment {
   line?: number;
   isBot?: boolean;
   kind?: 'comment' | 'review' | 'inline';
+  threadId?: string;
+  resolvable?: boolean;
   resolved?: boolean;
+  resolvedBy?: ProviderUser;
 }
 
 export interface MergeRequestDiffFile {

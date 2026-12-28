@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron';
 import { join } from 'node:path';
 import {
   createProvider,
@@ -470,12 +470,29 @@ function registerIpc(): void {
     if (!acc) throw new Error('Account not found');
     return createProvider(acc).addComment(projectId, iid, body);
   });
+  ipcMain.handle(
+    'mr:resolveThread',
+    async (
+      _e,
+      accountId: string,
+      projectId: string,
+      iid: number,
+      threadId: string,
+      resolved: boolean,
+    ) => {
+      const acc = loadAccounts().find((a) => a.id === accountId);
+      if (!acc) throw new Error('Account not found');
+      await createProvider(acc).resolveThread(projectId, iid, threadId, resolved);
+      void pollAllAccounts();
+    },
+  );
   ipcMain.handle('notifications:markAllRead', () => {
     notificationHistory = notificationHistory.map((n) => ({ ...n, read: true }));
     updateTrayMenu();
     return notificationHistory;
   });
   ipcMain.handle('shell:openExternal', (_e, url: string) => shell.openExternal(url));
+  ipcMain.handle('clipboard:writeText', (_e, text: string) => clipboard.writeText(text));
 }
 
 app.whenReady().then(() => {
