@@ -16,6 +16,7 @@ interface GitHubUserRaw {
   login: string;
   name?: string | null;
   avatar_url?: string;
+  type?: string;
 }
 
 interface GitHubPRRaw {
@@ -41,6 +42,7 @@ interface GitHubReviewRaw {
   id: number;
   user: GitHubUserRaw;
   state: 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED' | 'DISMISSED' | 'PENDING';
+  body?: string | null;
   submitted_at: string;
 }
 
@@ -232,6 +234,34 @@ export class GitHubProvider implements GitProvider {
     return this.enrichPullRequest(raw, input.projectId);
   }
 
+  async setDraft(projectId: string, iid: number, draft: boolean): Promise<MergeRequest> {
+    const pr = await this.request<{ node_id: string }>(`/repos/${projectId}/pulls/${iid}`);
+    const graphqlUrl = this.apiBase.endsWith('/api/v3')
+      ? this.apiBase.replace(/\/api\/v3$/, '/api/graphql')
+      : `${this.apiBase}/graphql`;
+    const mutation = draft
+      ? 'mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } } }'
+      : 'mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }';
+
+    const res = await fetch(graphqlUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query: mutation, variables: { id: pr.node_id } }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`GitHub GraphQL ${res.status}: ${text || res.statusText}`);
+    }
+    const json = (await res.json()) as { errors?: Array<{ message: string }> };
+    if (json.errors?.length) {
+      throw new Error(`GitHub GraphQL error: ${json.errors.map((e) => e.message).join('; ')}`);
+    }
+    return this.getMergeRequest(projectId, iid);
+  }
+
   async updateReviewers(projectId: string, iid: number, reviewerIds: string[]): Promise<MergeRequest> {
     await this.request(`/repos/${projectId}/pulls/${iid}/requested_reviewers`, {
       method: 'POST',
@@ -266,15 +296,63 @@ export class GitHubProvider implements GitProvider {
   }
 
   async listComments(projectId: string, iid: number): Promise<MergeRequestComment[]> {
-    const raw = await this.request<
-      Array<{ id: number; user: GitHubUserRaw; body: string; created_at: string }>
-    >(`/repos/${projectId}/issues/${iid}/comments?per_page=100`);
-    return raw.map((c) => ({
-      id: String(c.id),
-      author: mapUser(c.user),
-      body: c.body,
-      createdAt: c.created_at,
-    }));
+    const isBotUser = (u?: GitHubUserRaw | null) =>
+      Boolean(u && (u.type === 'Bot' || u.login.endsWith('[bot]')));
+
+    const [issueComments, inlineComments, reviews] = await Promise.all([
+      this.request<
+        Array<{ id: number; user: GitHubUserRaw; body: string; created_at: string }>
+      >(`/repos/${projectId}/issues/${iid}/comments?per_page=100`),
+      this.request<
+        Array<{
+          id: number;
+          user: GitHubUserRaw;
+          body: string;
+          path?: string;
+          line?: number | null;
+          original_line?: number | null;
+          created_at: string;
+        }>
+      >(`/repos/${projectId}/pulls/${iid}/comments?per_page=100`).catch(() => []),
+      this.request<GitHubReviewRaw[]>(
+        `/repos/${projectId}/pulls/${iid}/reviews?per_page=100`,
+      ).catch(() => []),
+    ]);
+
+    const combined: MergeRequestComment[] = [
+      ...issueComments.map((c) => ({
+        id: `issue-${c.id}`,
+        author: mapUser(c.user),
+        body: c.body,
+        createdAt: c.created_at,
+        isBot: isBotUser(c.user),
+        kind: 'comment' as const,
+      })),
+      ...inlineComments.map((c) => ({
+        id: `inline-${c.id}`,
+        author: mapUser(c.user),
+        body: c.body,
+        createdAt: c.created_at,
+        filePath: c.path,
+        line: c.line ?? c.original_line ?? undefined,
+        isBot: isBotUser(c.user),
+        kind: 'inline' as const,
+      })),
+      ...reviews
+        .filter((r) => Boolean(r.body && r.body.trim().length > 0))
+        .map((r) => ({
+          id: `review-${r.id}`,
+          author: mapUser(r.user),
+          body: r.body!.trim(),
+          createdAt: r.submitted_at,
+          isBot: isBotUser(r.user),
+          kind: 'review' as const,
+        })),
+    ];
+
+    return combined.sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+    );
   }
 
   async addComment(projectId: string, iid: number, body: string): Promise<MergeRequestComment> {

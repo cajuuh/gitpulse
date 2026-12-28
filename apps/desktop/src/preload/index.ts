@@ -31,6 +31,7 @@ export interface GitPulseBridge {
   listCachedMRs: () => Promise<{ mergeRequests: MergeRequest[]; notifications: NotificationEvent[] }>;
   pollMRsNow: () => Promise<{ mergeRequests: MergeRequest[]; notifications: NotificationEvent[] }>;
   createMR: (accountId: string, input: CreateMergeRequestInput) => Promise<MergeRequest>;
+  setMRDraft: (accountId: string, projectId: string, iid: number, draft: boolean) => Promise<MergeRequest>;
   updateReviewers: (accountId: string, projectId: string, iid: number, reviewerIds: string[]) => Promise<MergeRequest>;
   listProjectMembers: (accountId: string, projectId: string, query?: string) => Promise<ProviderUser[]>;
   approveMR: (accountId: string, projectId: string, iid: number) => Promise<void>;
@@ -64,6 +65,8 @@ const bridge: GitPulseBridge = {
   listCachedMRs: () => ipcRenderer.invoke('mr:listCached'),
   pollMRsNow: () => ipcRenderer.invoke('mr:pollNow'),
   createMR: (accountId, input) => ipcRenderer.invoke('mr:create', accountId, input),
+  setMRDraft: (accountId, projectId, iid, draft) =>
+    ipcRenderer.invoke('mr:setDraft', accountId, projectId, iid, draft),
   updateReviewers: (accountId, projectId, iid, reviewerIds) =>
     ipcRenderer.invoke('mr:updateReviewers', accountId, projectId, iid, reviewerIds),
   listProjectMembers: (accountId, projectId, query) =>

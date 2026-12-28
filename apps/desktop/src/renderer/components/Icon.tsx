@@ -45,6 +45,7 @@ export type IconName =
   | 'moon'
   | 'plus'
   | 'refresh'
+  | 'robot'
   | 'search'
   | 'settings'
   | 'shield-check'

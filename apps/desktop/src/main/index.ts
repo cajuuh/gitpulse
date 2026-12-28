@@ -245,8 +245,8 @@ function openMainWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1024,
-    minHeight: 680,
+    minWidth: 640,
+    minHeight: 480,
     backgroundColor: '#0f0f17',
     icon: join(app.getAppPath(), 'build/icon.png'),
     title: 'gitpulse',
@@ -423,6 +423,16 @@ function registerIpc(): void {
     void pollAllAccounts();
     return mr;
   });
+  ipcMain.handle(
+    'mr:setDraft',
+    async (_e, accountId: string, projectId: string, iid: number, draft: boolean) => {
+      const acc = loadAccounts().find((a) => a.id === accountId);
+      if (!acc) throw new Error('Account not found');
+      const mr = await createProvider(acc).setDraft(projectId, iid, draft);
+      void pollAllAccounts();
+      return mr;
+    },
+  );
   ipcMain.handle(
     'mr:updateReviewers',
     async (_e, accountId: string, projectId: string, iid: number, reviewerIds: string[]) => {

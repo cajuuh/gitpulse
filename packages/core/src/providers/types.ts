@@ -28,6 +28,7 @@ export interface GitProvider {
   listMergeRequests(options?: ListMergeRequestsOptions): Promise<MergeRequest[]>;
   getMergeRequest(projectId: string, iid: number): Promise<MergeRequest>;
   createMergeRequest(input: CreateMergeRequestInput): Promise<MergeRequest>;
+  setDraft(projectId: string, iid: number, draft: boolean): Promise<MergeRequest>;
   updateReviewers(projectId: string, iid: number, reviewerIds: string[]): Promise<MergeRequest>;
   listProjectMembers(projectId: string, query?: string): Promise<ProviderUser[]>;
   approveMergeRequest(projectId: string, iid: number): Promise<void>;

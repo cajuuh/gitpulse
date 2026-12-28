@@ -39,21 +39,36 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
   // MR state
   const [comments, setComments] = useState<MergeRequestComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
   const [newComment, setNewComment] = useState('');
   const [memberQuery, setMemberQuery] = useState('');
   const [memberResults, setMemberResults] = useState<ProviderUser[]>([]);
   const [showTagger, setShowTagger] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (mode === 'mr' && selectedMR) {
+      let cancelled = false;
+      setCommentsLoading(true);
+      setActionError(null);
       window.gitpulse
         .listComments(selectedMR.accountId, selectedMR.projectId, selectedMR.iid)
-        .then(setComments)
-        .catch(() => setComments([]));
+        .then((list) => {
+          if (!cancelled) setComments(list);
+        })
+        .catch(() => {
+          if (!cancelled) setComments([]);
+        })
+        .finally(() => {
+          if (!cancelled) setCommentsLoading(false);
+        });
       setShowTagger(false);
       setMemberQuery('');
       setMemberResults([]);
+      return () => {
+        cancelled = true;
+      };
     }
   }, [mode, selectedMR?.key]);
 
@@ -124,6 +139,25 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     }
   };
 
+  const toggleDraft = async (nextDraft: boolean) => {
+    if (!selectedMR) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      const updated = await window.gitpulse.setMRDraft(
+        selectedMR.accountId,
+        selectedMR.projectId,
+        selectedMR.iid,
+        nextDraft,
+      );
+      onMRUpdated(updated);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (mode === 'mr' && selectedMR) {
     const pipelineBadgeClass =
       selectedMR.pipelineStatus === 'success'
@@ -141,9 +175,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           {/* Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
             <div style={{ minWidth: 0 }}>
-              <div className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <div className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                 <ProviderIcon provider={selectedMR.provider} size={13} />
                 <span>Merge Request #{selectedMR.iid} • {selectedMR.projectName}</span>
+                {selectedMR.draft && (
+                  <span className="badge badge-review" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    <Icon name="git-pull-request-draft" size={10} /> Draft
+                  </span>
+                )}
               </div>
               <h3 style={{ fontSize: 15, fontWeight: 700, marginTop: 4, lineHeight: 1.3 }}>
                 {selectedMR.title}
@@ -221,6 +260,36 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
               );
             })()}
+            {selectedMR.state === 'opened' && (
+              <div
+                style={{
+                  borderTop: '1px solid var(--border-subtle)',
+                  paddingTop: 8,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  {selectedMR.draft ? 'This MR is currently a draft.' : 'Ready for review'}
+                </span>
+                <button
+                  className={selectedMR.draft ? 'btn btn-primary' : 'btn'}
+                  style={{ height: 26, fontSize: 11.5, padding: '0 10px' }}
+                  disabled={busy}
+                  onClick={() => void toggleDraft(!selectedMR.draft)}
+                >
+                  <Icon name={selectedMR.draft ? 'git-pull-request' : 'git-pull-request-draft'} size={12} />
+                  {selectedMR.draft ? 'Ready for Review' : 'Move to Draft'}
+                </button>
+              </div>
+            )}
+            {actionError && (
+              <div style={{ fontSize: 11.5, color: 'var(--red)', borderTop: '1px solid var(--border-subtle)', paddingTop: 6 }}>
+                {actionError}
+              </div>
+            )}
           </div>
 
           {/* Reviewers & Tagging */}
@@ -371,41 +440,125 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </div>
 
           {/* Comments */}
-          <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <span className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Icon name="message" size={11} /> Comments ({comments.length})
-            </span>
-            {comments.map((c) => (
-              <div key={c.id} className="inspector-card" style={{ padding: 8, fontSize: 12 }}>
-                <div style={{ fontWeight: 600, color: 'var(--accent)', marginBottom: 3, fontSize: 11.5 }}>{c.author.name}</div>
-                <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-primary)', lineHeight: 1.4 }}>{c.body}</div>
+          {(() => {
+            const botCount = comments.filter((c) => c.isBot).length;
+            const unresolvedCount = comments.filter((c) => c.resolved === false).length;
+            const formatCommentTime = (iso: string) => {
+              const ms = Date.now() - new Date(iso).getTime();
+              if (Number.isNaN(ms)) return '';
+              const mins = Math.floor(ms / 60000);
+              if (mins < 1) return 'just now';
+              if (mins < 60) return `${mins}m ago`;
+              const hours = Math.floor(mins / 60);
+              if (hours < 24) return `${hours}h ago`;
+              const days = Math.floor(hours / 24);
+              if (days < 7) return `${days}d ago`;
+              return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+            };
+
+            return (
+              <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Icon name="message" size={11} /> Comments ({comments.length})
+                  </span>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {botCount > 0 && (
+                      <span className="badge badge-review" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <Icon name="robot" size={10} /> {botCount} AI/Bot
+                      </span>
+                    )}
+                    {unresolvedCount > 0 && (
+                      <span className="badge badge-failed">
+                        {unresolvedCount} Unresolved
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {commentsLoading ? (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading comments...</div>
+                ) : comments.length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No comments yet.</div>
+                ) : (
+                  comments.map((c) => (
+                    <div key={c.id} className="inspector-card" style={{ padding: 8, fontSize: 12 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 600, color: c.isBot ? 'var(--purple)' : 'var(--accent)', fontSize: 11.5 }}>
+                            {c.author.name}
+                          </span>
+                          {c.isBot && (
+                            <span className="badge badge-review" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 9.5, padding: '0 4px' }}>
+                              <Icon name="robot" size={9} /> AI
+                            </span>
+                          )}
+                          {c.kind === 'review' && (
+                            <span className="badge" style={{ fontSize: 9.5, padding: '0 4px', background: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}>
+                              Review
+                            </span>
+                          )}
+                          {c.resolved === false && (
+                            <span className="badge badge-failed" style={{ fontSize: 9.5, padding: '0 4px' }}>
+                              Unresolved
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', flexShrink: 0 }}
+                          title={new Date(c.createdAt).toLocaleString()}
+                        >
+                          {formatCommentTime(c.createdAt)}
+                        </span>
+                      </div>
+                      {c.filePath && (
+                        <div
+                          className="mono"
+                          style={{
+                            fontSize: 10.5,
+                            color: 'var(--text-secondary)',
+                            marginBottom: 4,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={`${c.filePath}${c.line ? `:${c.line}` : ''}`}
+                        >
+                          <Icon name="file" size={10} style={{ marginRight: 4 }} />
+                          {c.filePath}
+                          {c.line ? `:${c.line}` : ''}
+                        </div>
+                      )}
+                      <div style={{ whiteSpace: 'pre-wrap', color: 'var(--text-primary)', lineHeight: 1.4 }}>{c.body}</div>
+                    </div>
+                  ))
+                )}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    className="input"
+                    placeholder="Write a comment..."
+                    value={newComment}
+                    onChange={(e) => setNewComment(e.target.value)}
+                  />
+                  <button
+                    className="btn btn-primary"
+                    onClick={async () => {
+                      if (!newComment.trim()) return;
+                      const added = await window.gitpulse.addComment(
+                        selectedMR.accountId,
+                        selectedMR.projectId,
+                        selectedMR.iid,
+                        newComment.trim(),
+                      );
+                      setComments((prev) => [...prev, added]);
+                      setNewComment('');
+                    }}
+                  >
+                    Send
+                  </button>
+                </div>
               </div>
-            ))}
-            <div style={{ display: 'flex', gap: 6 }}>
-              <input
-                className="input"
-                placeholder="Write a comment..."
-                value={newComment}
-                onChange={(e) => setNewComment(e.target.value)}
-              />
-              <button
-                className="btn btn-primary"
-                onClick={async () => {
-                  if (!newComment.trim()) return;
-                  const added = await window.gitpulse.addComment(
-                    selectedMR.accountId,
-                    selectedMR.projectId,
-                    selectedMR.iid,
-                    newComment.trim(),
-                  );
-                  setComments((prev) => [...prev, added]);
-                  setNewComment('');
-                }}
-              >
-                Send
-              </button>
-            </div>
-          </div>
+            );
+          })()}
         </div>
 
         {/* Sticky Bottom MR Actions */}

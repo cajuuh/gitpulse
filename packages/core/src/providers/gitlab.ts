@@ -16,6 +16,7 @@ interface GitLabUserRaw {
   username: string;
   name: string;
   avatar_url?: string;
+  bot?: boolean;
 }
 
 interface GitLabMRRaw {
@@ -229,6 +230,18 @@ export class GitLabProvider implements GitProvider {
     return this.enrichMergeRequest(raw, input.projectId);
   }
 
+  async setDraft(projectId: string, iid: number, draft: boolean): Promise<MergeRequest> {
+    const pid = encodeURIComponent(projectId);
+    const current = await this.getMergeRequest(projectId, iid);
+    const cleanTitle = current.title.replace(/^(?:draft|wip)\s*:\s*/i, '');
+    const nextTitle = draft ? `Draft: ${cleanTitle}` : cleanTitle;
+    await this.request(`/projects/${pid}/merge_requests/${iid}`, {
+      method: 'PUT',
+      body: JSON.stringify({ title: nextTitle }),
+    });
+    return this.getMergeRequest(projectId, iid);
+  }
+
   async updateReviewers(projectId: string, iid: number, reviewerIds: string[]): Promise<MergeRequest> {
     const pid = encodeURIComponent(projectId);
     const raw = await this.request<GitLabMRRaw>(`/projects/${pid}/merge_requests/${iid}`, {
@@ -274,6 +287,14 @@ export class GitLabProvider implements GitProvider {
         body: string;
         created_at: string;
         system: boolean;
+        resolvable?: boolean;
+        resolved?: boolean;
+        position?: {
+          new_path?: string;
+          old_path?: string;
+          new_line?: number | null;
+          old_line?: number | null;
+        } | null;
       }>
     >(`/projects/${pid}/merge_requests/${iid}/notes?sort=asc&per_page=100`);
 
@@ -285,6 +306,11 @@ export class GitLabProvider implements GitProvider {
         body: n.body,
         createdAt: n.created_at,
         system: n.system,
+        filePath: n.position?.new_path ?? n.position?.old_path ?? undefined,
+        line: n.position?.new_line ?? n.position?.old_line ?? undefined,
+        isBot: Boolean(n.author.bot) || n.author.username.endsWith('[bot]'),
+        kind: n.position ? ('inline' as const) : ('comment' as const),
+        resolved: n.resolvable ? Boolean(n.resolved) : undefined,
       }));
   }
 
