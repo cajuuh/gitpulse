@@ -477,45 +477,52 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
               borderBottom: '1px solid var(--border-subtle)',
             }}
           >
-            {row.commit.refs.slice(0, 3).map((ref) => {
-              const cleanRef = ref.replace(/^HEAD -> /, '').replace(/^origin\//, '');
-              const mr = mrByBranch.get(cleanRef);
-              return (
-                <React.Fragment key={ref}>
-                  <span
-                    className="mono"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      padding: '1px 6px',
-                      borderRadius: 4,
-                      fontSize: 10.5,
-                      fontWeight: 600,
-                      background: `color-mix(in srgb, ${color} 14%, transparent)`,
-                      color,
-                      border: `1px solid color-mix(in srgb, ${color} 38%, transparent)`,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    <Icon name="git-branch" size={10} />
-                    {ref}
-                  </span>
-                  {mr && (
+            {(() => {
+              const seenMrKeys = new Set<string>();
+              return row.commit.refs.slice(0, 3).map((ref) => {
+                const cleanRef = ref.replace(/^HEAD -> /, '').replace(/^origin\//, '');
+                const mr = mrByBranch.get(cleanRef);
+                const mrKey = mr ? `${mr.provider}:${mr.iid}` : null;
+                const showMr = Boolean(mr && mrKey && !seenMrKeys.has(mrKey));
+                if (showMr && mrKey) seenMrKeys.add(mrKey);
+                return (
+                  <React.Fragment key={ref}>
                     <span
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectMR(mr);
+                      className="mono"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '1px 6px',
+                        borderRadius: 4,
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        background: `color-mix(in srgb, ${color} 14%, transparent)`,
+                        color,
+                        border: `1px solid color-mix(in srgb, ${color} 38%, transparent)`,
+                        whiteSpace: 'nowrap',
                       }}
-                      className={`badge ${mr.readyToMerge ? 'badge-ready' : mr.pipelineStatus === 'failed' ? 'badge-failed' : 'badge-review'}`}
-                      title={`Open MR !${mr.iid}`}
                     >
-                      !{mr.iid} {mr.readyToMerge ? 'Ready' : 'Review'}
+                      <Icon name="git-branch" size={10} />
+                      {ref}
                     </span>
-                  )}
-                </React.Fragment>
-              );
-            })}
+                    {showMr && mr && (
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectMR(mr);
+                        }}
+                        className={`badge ${mr.readyToMerge ? 'badge-ready' : mr.pipelineStatus === 'failed' ? 'badge-failed' : 'badge-review'}`}
+                        title={`Open MR !${mr.iid}`}
+                        style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                      >
+                        !{mr.iid} {mr.readyToMerge ? 'Ready' : 'Review'}
+                      </span>
+                    )}
+                  </React.Fragment>
+                );
+              });
+            })()}
 
             <span
               style={{

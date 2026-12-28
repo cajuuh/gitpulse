@@ -67,6 +67,9 @@ export interface MergeRequestComment {
   system?: boolean;
   filePath?: string;
   line?: number;
+  isBot?: boolean;
+  kind?: 'comment' | 'review' | 'inline';
+  resolved?: boolean;
 }
 
 export interface MergeRequestDiffFile {
