@@ -73,6 +73,7 @@ export class GitHubProvider implements GitProvider {
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const res = await fetch(`${this.apiBase}${path}`, {
       ...init,
+      signal: init.signal ?? AbortSignal.timeout(15000),
       headers: {
         Authorization: `Bearer ${this.token}`,
         Accept: 'application/vnd.github+json',
@@ -241,6 +242,7 @@ export class GitHubProvider implements GitProvider {
 
     const res = await fetch(graphqlUrl, {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {
         Authorization: `Bearer ${this.token}`,
         'Content-Type': 'application/json',

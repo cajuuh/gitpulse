@@ -97,6 +97,7 @@ export class GitLabProvider implements GitProvider {
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const res = await fetch(`${this.apiBase}${path}`, {
       ...init,
+      signal: init.signal ?? AbortSignal.timeout(15000),
       headers: {
         'PRIVATE-TOKEN': this.token,
         'Content-Type': 'application/json',

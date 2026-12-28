@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, shell, Tray } from 'electron';
 import { join } from 'node:path';
 import {
+  AccountMRPollCache,
   createProvider,
   NotificationEngine,
   type AccountConfig,
@@ -24,8 +25,11 @@ if (process.platform === 'linux') {
 }
 
 const notificationEngine = new NotificationEngine();
+const mrPollCache = new AccountMRPollCache();
 let cachedMergeRequests: MergeRequest[] = [];
 let notificationHistory: NotificationEvent[] = [];
+let activePoll: Promise<void> | null = null;
+let rerunPollRequested = false;
 const avatarCache = new Map<string, string | null>();
 const accountUserCache = new Map<string, { emails: string[]; names: string[]; avatarUrl: string } | null>();
 
@@ -276,37 +280,59 @@ function openMainWindow(): void {
   });
 }
 
-async function pollAllAccounts(): Promise<void> {
+async function executePollAllAccounts(): Promise<void> {
   const accounts = loadAccounts();
-  if (!accounts.length) return;
+  mrPollCache.pruneAccounts(accounts.map((a) => a.id));
 
-  const allMRs: MergeRequest[] = [];
+  if (!accounts.length) {
+    cachedMergeRequests = [];
+    updateTrayMenu();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('gitpulse:mrs-updated', {
+        mergeRequests: cachedMergeRequests,
+        notifications: notificationHistory,
+      });
+    }
+    return;
+  }
+
   for (const account of accounts) {
     try {
       const provider = createProvider(account);
-      const [created, reviewReq, mergedCreated] = await Promise.all([
+      const [createdRes, reviewReqRes, mergedRes] = await Promise.allSettled([
         provider.listMergeRequests({ scope: 'created_by_me', state: 'opened' }),
         provider.listMergeRequests({ scope: 'assigned_to_me', state: 'opened' }),
-        provider.listMergeRequests({ scope: 'created_by_me', state: 'merged' }).catch(() => []),
+        provider.listMergeRequests({ scope: 'created_by_me', state: 'merged' }),
       ]);
-      const openedMap = new Map<string, MergeRequest>();
-      for (const mr of [...created, ...reviewReq]) openedMap.set(mr.key, mr);
 
-      const mergedMap = new Map<string, MergeRequest>(openedMap);
-      for (const mr of mergedCreated) {
-        if (!mergedMap.has(mr.key)) mergedMap.set(mr.key, mr);
+      if (createdRes.status === 'rejected') {
+        console.error(`[gitpulse] Poll error (${account.name} created_by_me):`, createdRes.reason);
       }
-      allMRs.push(...mergedMap.values());
+      if (reviewReqRes.status === 'rejected') {
+        console.error(`[gitpulse] Poll error (${account.name} assigned_to_me):`, reviewReqRes.reason);
+      }
+      if (mergedRes.status === 'rejected') {
+        console.error(`[gitpulse] Poll error (${account.name} merged):`, mergedRes.reason);
+      }
 
-      const events = notificationEngine.diff(Array.from(openedMap.values()), {
-        currentUsername: account.username,
+      const { opened } = mrPollCache.applyPollResult(account.id, {
+        created: createdRes.status === 'fulfilled' ? createdRes.value : undefined,
+        assigned: reviewReqRes.status === 'fulfilled' ? reviewReqRes.value : undefined,
+        merged: mergedRes.status === 'fulfilled' ? mergedRes.value : undefined,
       });
-      for (const ev of events) {
-        notificationHistory.unshift(ev);
-        if (Notification.isSupported()) {
-          const notif = new Notification({ title: ev.title, body: ev.body });
-          notif.on('click', () => openMainWindow());
-          notif.show();
+
+      // Only diff notifications when at least one opened-MR query succeeded
+      if (createdRes.status === 'fulfilled' || reviewReqRes.status === 'fulfilled') {
+        const events = notificationEngine.diff(opened, {
+          currentUsername: account.username,
+        });
+        for (const ev of events) {
+          notificationHistory.unshift(ev);
+          if (Notification.isSupported()) {
+            const notif = new Notification({ title: ev.title, body: ev.body });
+            notif.on('click', () => openMainWindow());
+            notif.show();
+          }
         }
       }
     } catch (err) {
@@ -314,7 +340,7 @@ async function pollAllAccounts(): Promise<void> {
     }
   }
 
-  cachedMergeRequests = allMRs;
+  cachedMergeRequests = mrPollCache.getAllMergeRequests();
   notificationHistory = notificationHistory.slice(0, 100);
   updateTrayMenu();
 
@@ -323,6 +349,27 @@ async function pollAllAccounts(): Promise<void> {
       mergeRequests: cachedMergeRequests,
       notifications: notificationHistory,
     });
+  }
+}
+
+async function pollAllAccounts(): Promise<void> {
+  if (activePoll) {
+    rerunPollRequested = true;
+    return activePoll;
+  }
+
+  const run = (async () => {
+    do {
+      rerunPollRequested = false;
+      await executePollAllAccounts();
+    } while (rerunPollRequested);
+  })();
+
+  activePoll = run;
+  try {
+    await run;
+  } finally {
+    if (activePoll === run) activePoll = null;
   }
 }
 

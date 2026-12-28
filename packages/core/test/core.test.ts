@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { NotificationEngine } from '../src/notifications/engine.js';
+import { AccountMRPollCache } from '../src/notifications/poll-cache.js';
 import { buildCommitGraph } from '../src/graph/layout.js';
 import { GitLabProvider } from '../src/providers/gitlab.js';
 import { parseRemoteUrl } from '../src/providers/types.js';
@@ -212,5 +213,33 @@ describe('GitLabProvider discussions & thread resolution', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('AccountMRPollCache', () => {
+  it('preserves cached MRs on partial or total poll failures and removes closed MRs on success', () => {
+    const cache = new AccountMRPollCache();
+    const mr1 = makeMR({ key: 'acc1:10:1', iid: 1 });
+    const mr2 = makeMR({ key: 'acc1:10:2', iid: 2 });
+
+    // Initial successful poll
+    cache.applyPollResult('acc1', { created: [mr1], assigned: [mr2], merged: [] });
+    expect(cache.getAllMergeRequests().map((m) => m.iid)).toEqual([1, 2]);
+
+    // Total poll failure (both scopes undefined): MRs must NOT drop to 0
+    cache.applyPollResult('acc1', {});
+    expect(cache.getAllMergeRequests().map((m) => m.iid)).toEqual([1, 2]);
+
+    // Partial failure (assigned fails, created updates cleanly)
+    cache.applyPollResult('acc1', { created: [mr1], assigned: undefined });
+    expect(cache.getAllMergeRequests().map((m) => m.iid)).toEqual([1, 2]);
+
+    // Successful poll where mr1 was closed/merged
+    cache.applyPollResult('acc1', { created: [], assigned: [mr2], merged: [] });
+    expect(cache.getAllMergeRequests().map((m) => m.iid)).toEqual([2]);
+
+    // Pruning removed account clears its entries
+    cache.pruneAccounts([]);
+    expect(cache.getAllMergeRequests()).toEqual([]);
   });
 });
