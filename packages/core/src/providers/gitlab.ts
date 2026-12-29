@@ -430,7 +430,7 @@ export class GitLabProvider implements GitProvider {
 
   async getPipelinesOverview(projectId: string, limit = 30): Promise<ProjectPipelinesOverview> {
     const pid = encodeURIComponent(projectId);
-    const [pipelinesRaw, envsRaw, deploymentsRaw, tagsRaw] = await Promise.all([
+    const [pipelinesRaw, envsRaw, deploymentsRaw, tagsRaw, successJobsRaw, mainPipelinesRaw, devPipelinesRaw] = await Promise.all([
       this.request<
         Array<{
           id: number;
@@ -490,7 +490,50 @@ export class GitLabProvider implements GitProvider {
           target?: string;
           commit?: { id: string };
         }>
-      >(`/projects/${pid}/repository/tags?per_page=50`).catch(() => []),
+      >(`/projects/${pid}/repository/tags?per_page=100`).catch(() => []),
+      this.request<
+        Array<{
+          id: number;
+          name: string;
+          stage: string;
+          status: string;
+          ref: string;
+          web_url?: string;
+          created_at: string;
+          finished_at?: string | null;
+          user?: GitLabUserRaw;
+          commit?: { id: string; short_id?: string };
+          pipeline?: { id: number; sha?: string; ref?: string; web_url?: string };
+        }>
+      >(`/projects/${pid}/jobs?scope[]=success&per_page=100`).catch(() => []),
+      this.request<
+        Array<{
+          id: number;
+          iid?: number;
+          sha: string;
+          ref: string;
+          status: string;
+          source?: string;
+          web_url: string;
+          created_at: string;
+          updated_at: string;
+          user?: GitLabUserRaw;
+        }>
+      >(`/projects/${pid}/pipelines?ref=main&status=success&per_page=3`).catch(() => []),
+      this.request<
+        Array<{
+          id: number;
+          iid?: number;
+          sha: string;
+          ref: string;
+          status: string;
+          source?: string;
+          web_url: string;
+          created_at: string;
+          updated_at: string;
+          user?: GitLabUserRaw;
+        }>
+      >(`/projects/${pid}/pipelines?ref=develop&status=success&per_page=3`).catch(() => []),
     ]);
 
     const tagsBySha: Record<string, string[]> = {};
@@ -576,9 +619,58 @@ export class GitLabProvider implements GitProvider {
       });
     }
 
-    // Fallback: infer missing DEV / UAT / PROD tiers from latest matching branch/tag pipelines
+    // Fallback 1: infer missing DEV / UAT / PROD tiers from successful deploy jobs
     const hasTier = (tier: EnvironmentDeployment['tier']) =>
       Array.from(envMap.values()).some((e) => e.tier === tier);
+
+    for (const job of successJobsRaw) {
+      const isDeployJob =
+        /deploy|release|publish|promote/i.test(job.name) ||
+        /deploy|release/i.test(job.stage);
+      if (!isDeployJob) continue;
+      const tier = classifyEnvironmentTier(job.name);
+      if (tier === 'other' || hasTier(tier)) continue;
+      const sha = job.commit?.id ?? job.pipeline?.sha ?? '';
+      if (!sha) continue;
+      const ref = job.ref ?? job.pipeline?.ref ?? '';
+      const { version, tag } = resolveVersionForSha(sha, ref, tagsBySha);
+      envMap.set(`__job_${tier}`, {
+        id: `job-${job.id}`,
+        environmentName: job.name,
+        tier,
+        status: mapPipelineStatus(job.status),
+        version,
+        tag,
+        sha,
+        ref,
+        deployedAt: job.finished_at ?? job.created_at,
+        deployedBy: job.user ? mapUser(job.user) : undefined,
+        pipelineId: job.pipeline?.id ? String(job.pipeline.id) : undefined,
+        pipelineUrl: job.pipeline?.web_url ?? job.web_url,
+        webUrl: job.web_url,
+        source: 'job',
+      });
+    }
+
+    // Fallback 2: infer still-missing DEV / UAT / PROD tiers from latest matching branch/tag pipelines
+    const allCandidatePipelines: PipelineRun[] = [
+      ...pipelines,
+      ...[...mainPipelinesRaw, ...devPipelinesRaw].map((p) => ({
+        id: String(p.id),
+        iid: p.iid,
+        accountId: this.accountId,
+        provider: 'gitlab' as const,
+        projectId,
+        ref: p.ref,
+        sha: p.sha,
+        status: mapPipelineStatus(p.status),
+        source: p.source,
+        webUrl: p.web_url,
+        createdAt: p.created_at,
+        updatedAt: p.updated_at,
+        actor: p.user ? mapUser(p.user) : undefined,
+      })),
+    ];
 
     const inferFromBranch = (
       tier: 'dev' | 'uat' | 'prod',
@@ -587,8 +679,8 @@ export class GitLabProvider implements GitProvider {
     ) => {
       if (hasTier(tier)) return;
       const match =
-        pipelines.find((p) => p.status === 'success' && matcher(p)) ??
-        pipelines.find((p) => matcher(p));
+        allCandidatePipelines.find((p) => p.status === 'success' && matcher(p)) ??
+        allCandidatePipelines.find((p) => matcher(p));
       if (!match) return;
       const { version, tag } = resolveVersionForSha(match.sha, match.ref, tagsBySha);
       envMap.set(`__inferred_${tier}`, {
@@ -609,11 +701,11 @@ export class GitLabProvider implements GitProvider {
     };
 
     inferFromBranch('dev', 'dev', (p) => /^(dev|develop|development)$/i.test(p.ref));
-    inferFromBranch('uat', 'uat', (p) => /^(uat|staging|stage|preprod)$/i.test(p.ref));
+    inferFromBranch('uat', 'uat', (p) => /^(uat|staging|stage|preprod|release\/.+)$/i.test(p.ref));
     inferFromBranch(
       'prod',
       'prod',
-      (p) => /^(prod|production|main|master)$/i.test(p.ref) || /^v\d+\.\d+/i.test(p.ref),
+      (p) => /^(prod|production|main|master)$/i.test(p.ref) || /^v?\d+\.\d+/i.test(p.ref),
     );
 
     const tierOrder: Record<EnvironmentDeployment['tier'], number> = {

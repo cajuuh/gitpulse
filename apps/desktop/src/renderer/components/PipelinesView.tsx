@@ -427,10 +427,12 @@ export const PipelinesView: React.FC<PipelinesViewProps> = ({
               title={
                 dep.source === 'environment'
                   ? 'Reported directly by provider Environments/Deployments API'
-                  : 'Inferred from latest matching branch/tag pipeline'
+                  : dep.source === 'job'
+                    ? `Detected from deploy job: ${dep.environmentName}`
+                    : 'Inferred from latest matching branch/tag pipeline'
               }
             >
-              {dep.source === 'environment' ? 'LIVE ENV' : 'BRANCH'}
+              {dep.source === 'environment' ? 'LIVE ENV' : dep.source === 'job' ? 'DEPLOY JOB' : 'BRANCH'}
             </span>
           ) : (
             <span className="env-source-pill">NO SIGNAL</span>

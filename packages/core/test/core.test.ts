@@ -367,4 +367,81 @@ describe('pipelines & environment version helpers', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('infers UAT and PROD from successful deploy jobs on release/main branches when formal environments are absent', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/jobs?scope%5B%5D=success') || url.includes('/jobs?scope[]=success')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 19371693281,
+              name: 'deploy-uat',
+              stage: 'deploy',
+              status: 'success',
+              ref: 'release/0.1',
+              web_url: 'https://gitlab.example.com/team/repo/-/jobs/19371693281',
+              created_at: '2026-12-28T23:20:00Z',
+              finished_at: '2026-12-28T23:21:21Z',
+              commit: { id: '5b68b3fd00000000' },
+              pipeline: { id: 3257621905, web_url: 'https://gitlab.example.com/team/repo/-/pipelines/3257621905' },
+            },
+            {
+              id: 19053324660,
+              name: 'deploy-prod',
+              stage: 'deploy',
+              status: 'success',
+              ref: 'main',
+              web_url: 'https://gitlab.example.com/team/repo/-/jobs/19053324660',
+              created_at: '2026-12-16T20:00:00Z',
+              finished_at: '2026-12-16T20:05:18Z',
+              commit: { id: '9f8bec2400000000' },
+              pipeline: { id: 3209597712, web_url: 'https://gitlab.example.com/team/repo/-/pipelines/3209597712' },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/repository/tags?')) {
+        return new Response(
+          JSON.stringify([
+            { name: '0.1.25', commit: { id: '5b68b3fd00000000' } },
+            { name: '0.1.24', commit: { id: '9f8bec2400000000' } },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+
+    try {
+      const provider = new GitLabProvider({
+        id: 'acc-gl',
+        name: 'GitLab',
+        provider: 'gitlab',
+        baseUrl: 'https://gitlab.example.com',
+        token: 'tok-test',
+      });
+
+      const overview = await provider.getPipelinesOverview('the-ce-shop/ab-website-2');
+      expect(overview.environments.map((e) => e.tier)).toEqual(['uat', 'prod']);
+      expect(overview.environments[0]).toMatchObject({
+        tier: 'uat',
+        source: 'job',
+        environmentName: 'deploy-uat',
+        version: '0.1.25',
+        ref: 'release/0.1',
+      });
+      expect(overview.environments[1]).toMatchObject({
+        tier: 'prod',
+        source: 'job',
+        environmentName: 'deploy-prod',
+        version: '0.1.24',
+        ref: 'main',
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
