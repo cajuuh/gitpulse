@@ -3,7 +3,7 @@ import { NotificationEngine } from '../src/notifications/engine.js';
 import { AccountMRPollCache } from '../src/notifications/poll-cache.js';
 import { buildCommitGraph } from '../src/graph/layout.js';
 import { GitLabProvider } from '../src/providers/gitlab.js';
-import { parseRemoteUrl } from '../src/providers/types.js';
+import { classifyEnvironmentTier, parseRemoteUrl, resolveVersionForSha } from '../src/providers/types.js';
 import { THEMES, getThemesByBase, resolveThemeId } from '../src/theme/index.js';
 import type { CommitNode, MergeRequest } from '../src/types/index.js';
 
@@ -241,5 +241,130 @@ describe('AccountMRPollCache', () => {
     // Pruning removed account clears its entries
     cache.pruneAccounts([]);
     expect(cache.getAllMergeRequests()).toEqual([]);
+  });
+});
+
+describe('pipelines & environment version helpers', () => {
+  it('classifies dev, uat, prod, and other environment names', () => {
+    expect(classifyEnvironmentTier('dev')).toBe('dev');
+    expect(classifyEnvironmentTier('development-us')).toBe('dev');
+    expect(classifyEnvironmentTier('uat')).toBe('uat');
+    expect(classifyEnvironmentTier('staging')).toBe('uat');
+    expect(classifyEnvironmentTier('pre-prod')).toBe('uat');
+    expect(classifyEnvironmentTier('prod')).toBe('prod');
+    expect(classifyEnvironmentTier('production')).toBe('prod');
+    expect(classifyEnvironmentTier('load-test')).toBe('other');
+  });
+
+  it('resolves semver tags over short SHAs when available', () => {
+    const tagsBySha = {
+      'abcdef1234567890': ['latest', 'v2.4.1'],
+    };
+    expect(resolveVersionForSha('abcdef1234567890', 'main', tagsBySha)).toEqual({
+      version: 'v2.4.1',
+      tag: 'v2.4.1',
+    });
+    expect(resolveVersionForSha('9999888877776666', 'develop', tagsBySha)).toEqual({
+      version: '99998888',
+    });
+  });
+
+  it('fetches GitLab pipelines overview with DEV/UAT/PROD environments and jobs', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/pipelines?')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 501,
+              iid: 88,
+              sha: 'aaaa1111bbbb2222',
+              ref: 'develop',
+              status: 'running',
+              source: 'push',
+              web_url: 'https://gitlab.example.com/team/repo/-/pipelines/501',
+              created_at: '2026-12-29T13:00:00Z',
+              updated_at: '2026-12-29T13:02:00Z',
+              user: { id: 1, username: 'pedro', name: 'Pedro' },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/environments?')) {
+        return new Response(
+          JSON.stringify([
+            { id: 1, name: 'dev', external_url: 'https://dev.example.com' },
+            { id: 2, name: 'uat', external_url: 'https://uat.example.com' },
+            { id: 3, name: 'production', external_url: 'https://example.com' },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/deployments?')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 901,
+              sha: 'aaaa1111bbbb2222',
+              ref: 'develop',
+              status: 'success',
+              created_at: '2026-12-29T12:55:00Z',
+              environment: { id: 1, name: 'dev', external_url: 'https://dev.example.com' },
+            },
+            {
+              id: 900,
+              sha: 'cccc3333dddd4444',
+              ref: 'v1.9.0',
+              status: 'success',
+              created_at: '2026-12-28T10:00:00Z',
+              environment: { id: 3, name: 'production', external_url: 'https://example.com' },
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/repository/tags?')) {
+        return new Response(
+          JSON.stringify([{ name: 'v1.9.0', commit: { id: 'cccc3333dddd4444' } }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/pipelines/501/jobs')) {
+        return new Response(
+          JSON.stringify([
+            { id: 71, name: 'build', stage: 'build', status: 'success', duration: 32 },
+            { id: 72, name: 'deploy-dev', stage: 'deploy', status: 'running', duration: 12 },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('[]', { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const provider = new GitLabProvider({
+        id: 'acc-gl',
+        name: 'GitLab',
+        provider: 'gitlab',
+        baseUrl: 'https://gitlab.example.com',
+        token: 'tok-test',
+      });
+
+      const overview = await provider.getPipelinesOverview('team/repo');
+      expect(overview.pipelines).toHaveLength(1);
+      expect(overview.pipelines[0].status).toBe('running');
+      expect(overview.environments.map((e) => e.tier)).toEqual(['dev', 'prod']);
+      expect(overview.environments[0].version).toBe('aaaa1111');
+      expect(overview.environments[1].version).toBe('v1.9.0');
+      expect(overview.environments[1].tag).toBe('v1.9.0');
+
+      const jobs = await provider.getPipelineJobs('team/repo', '501');
+      expect(jobs).toHaveLength(2);
+      expect(jobs[0]).toMatchObject({ name: 'build', stage: 'build', status: 'success', durationSec: 32 });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

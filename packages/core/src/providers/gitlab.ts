@@ -2,14 +2,24 @@ import type {
   AccountConfig,
   CommitNode,
   CreateMergeRequestInput,
+  EnvironmentDeployment,
   MergeRequest,
   MergeRequestComment,
   MergeRequestDiffFile,
   MergeRequestReviewer,
+  PipelineJob,
+  PipelineRun,
   PipelineStatus,
+  ProjectPipelinesOverview,
   ProviderUser,
 } from '../types/index.js';
-import type { GitProvider, ListMergeRequestsOptions, MergeOptions } from './types.js';
+import {
+  classifyEnvironmentTier,
+  resolveVersionForSha,
+  type GitProvider,
+  type ListMergeRequestsOptions,
+  type MergeOptions,
+} from './types.js';
 
 interface GitLabUserRaw {
   id: number;
@@ -416,5 +426,278 @@ export class GitLabProvider implements GitProvider {
       refs: [],
       message: c.title,
     }));
+  }
+
+  async getPipelinesOverview(projectId: string, limit = 30): Promise<ProjectPipelinesOverview> {
+    const pid = encodeURIComponent(projectId);
+    const [pipelinesRaw, envsRaw, deploymentsRaw, tagsRaw] = await Promise.all([
+      this.request<
+        Array<{
+          id: number;
+          iid?: number;
+          sha: string;
+          ref: string;
+          status: string;
+          source?: string;
+          web_url: string;
+          created_at: string;
+          updated_at: string;
+          user?: GitLabUserRaw;
+        }>
+      >(`/projects/${pid}/pipelines?per_page=${limit}`),
+      this.request<
+        Array<{
+          id: number;
+          name: string;
+          external_url?: string | null;
+          state?: string;
+          last_deployment?: {
+            id: number;
+            iid?: number;
+            sha: string;
+            ref: string;
+            status: string;
+            created_at: string;
+            updated_at?: string;
+            user?: GitLabUserRaw;
+            deployable?: {
+              web_url?: string;
+              pipeline?: { id: number; web_url?: string };
+            };
+          } | null;
+        }>
+      >(`/projects/${pid}/environments?per_page=50`).catch(() => []),
+      this.request<
+        Array<{
+          id: number;
+          iid?: number;
+          sha: string;
+          ref: string;
+          status: string;
+          created_at: string;
+          updated_at?: string;
+          user?: GitLabUserRaw;
+          environment?: { id: number; name: string; external_url?: string | null };
+          deployable?: {
+            web_url?: string;
+            pipeline?: { id: number; web_url?: string };
+          };
+        }>
+      >(`/projects/${pid}/deployments?order_by=created_at&sort=desc&per_page=50`).catch(() => []),
+      this.request<
+        Array<{
+          name: string;
+          target?: string;
+          commit?: { id: string };
+        }>
+      >(`/projects/${pid}/repository/tags?per_page=50`).catch(() => []),
+    ]);
+
+    const tagsBySha: Record<string, string[]> = {};
+    for (const tag of tagsRaw) {
+      const sha = tag.commit?.id ?? tag.target;
+      if (!sha) continue;
+      if (!tagsBySha[sha]) tagsBySha[sha] = [];
+      tagsBySha[sha].push(tag.name);
+    }
+
+    const pipelines: PipelineRun[] = pipelinesRaw.map((p) => ({
+      id: String(p.id),
+      iid: p.iid,
+      accountId: this.accountId,
+      provider: 'gitlab',
+      projectId,
+      ref: p.ref,
+      sha: p.sha,
+      status: mapPipelineStatus(p.status),
+      source: p.source,
+      webUrl: p.web_url,
+      createdAt: p.created_at,
+      updatedAt: p.updated_at,
+      actor: p.user ? mapUser(p.user) : undefined,
+    }));
+
+    // Build environments from formal deployments + environments list
+    const envMap = new Map<string, EnvironmentDeployment>();
+
+    for (const dep of deploymentsRaw) {
+      const envName = dep.environment?.name;
+      if (!envName) continue;
+      const key = envName.toLowerCase();
+      if (envMap.has(key)) continue; // deploymentsRaw is sorted desc by created_at
+      const { version, tag } = resolveVersionForSha(dep.sha, dep.ref, tagsBySha);
+      envMap.set(key, {
+        id: String(dep.environment?.id ?? dep.id),
+        environmentName: envName,
+        tier: classifyEnvironmentTier(envName),
+        status: mapPipelineStatus(dep.status),
+        version,
+        tag,
+        sha: dep.sha,
+        ref: dep.ref,
+        deployedAt: dep.updated_at ?? dep.created_at,
+        deployedBy: dep.user ? mapUser(dep.user) : undefined,
+        pipelineId: dep.deployable?.pipeline?.id ? String(dep.deployable.pipeline.id) : undefined,
+        pipelineUrl: dep.deployable?.pipeline?.web_url,
+        externalUrl: dep.environment?.external_url ?? undefined,
+        webUrl: dep.deployable?.web_url,
+        source: 'environment',
+      });
+    }
+
+    for (const env of envsRaw) {
+      const key = env.name.toLowerCase();
+      if (envMap.has(key)) {
+        const existing = envMap.get(key)!;
+        if (!existing.externalUrl && env.external_url) {
+          existing.externalUrl = env.external_url;
+        }
+        continue;
+      }
+      const dep = env.last_deployment;
+      if (!dep) continue;
+      const { version, tag } = resolveVersionForSha(dep.sha, dep.ref, tagsBySha);
+      envMap.set(key, {
+        id: String(env.id),
+        environmentName: env.name,
+        tier: classifyEnvironmentTier(env.name),
+        status: mapPipelineStatus(dep.status),
+        version,
+        tag,
+        sha: dep.sha,
+        ref: dep.ref,
+        deployedAt: dep.updated_at ?? dep.created_at,
+        deployedBy: dep.user ? mapUser(dep.user) : undefined,
+        pipelineId: dep.deployable?.pipeline?.id ? String(dep.deployable.pipeline.id) : undefined,
+        pipelineUrl: dep.deployable?.pipeline?.web_url,
+        externalUrl: env.external_url ?? undefined,
+        webUrl: dep.deployable?.web_url,
+        source: 'environment',
+      });
+    }
+
+    // Fallback: infer missing DEV / UAT / PROD tiers from latest matching branch/tag pipelines
+    const hasTier = (tier: EnvironmentDeployment['tier']) =>
+      Array.from(envMap.values()).some((e) => e.tier === tier);
+
+    const inferFromBranch = (
+      tier: 'dev' | 'uat' | 'prod',
+      defaultName: string,
+      matcher: (p: PipelineRun) => boolean,
+    ) => {
+      if (hasTier(tier)) return;
+      const match =
+        pipelines.find((p) => p.status === 'success' && matcher(p)) ??
+        pipelines.find((p) => matcher(p));
+      if (!match) return;
+      const { version, tag } = resolveVersionForSha(match.sha, match.ref, tagsBySha);
+      envMap.set(`__inferred_${tier}`, {
+        id: `inferred-${tier}`,
+        environmentName: defaultName,
+        tier,
+        status: match.status,
+        version,
+        tag,
+        sha: match.sha,
+        ref: match.ref,
+        deployedAt: match.updatedAt,
+        deployedBy: match.actor,
+        pipelineId: match.id,
+        pipelineUrl: match.webUrl,
+        source: 'branch',
+      });
+    };
+
+    inferFromBranch('dev', 'dev', (p) => /^(dev|develop|development)$/i.test(p.ref));
+    inferFromBranch('uat', 'uat', (p) => /^(uat|staging|stage|preprod)$/i.test(p.ref));
+    inferFromBranch(
+      'prod',
+      'prod',
+      (p) => /^(prod|production|main|master)$/i.test(p.ref) || /^v\d+\.\d+/i.test(p.ref),
+    );
+
+    const tierOrder: Record<EnvironmentDeployment['tier'], number> = {
+      dev: 0,
+      uat: 1,
+      prod: 2,
+      other: 3,
+    };
+    const environments = Array.from(envMap.values()).sort(
+      (a, b) => tierOrder[a.tier] - tierOrder[b.tier] || a.environmentName.localeCompare(b.environmentName),
+    );
+
+    return {
+      accountId: this.accountId,
+      provider: 'gitlab',
+      projectId,
+      projectName: projectId.split('/').pop() ?? projectId,
+      environments,
+      pipelines,
+      tagsBySha,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  async getPipelineJobs(projectId: string, pipelineId: string): Promise<PipelineJob[]> {
+    const pid = encodeURIComponent(projectId);
+    const raw = await this.request<
+      Array<{
+        id: number;
+        name: string;
+        stage: string;
+        status: string;
+        duration?: number | null;
+        web_url?: string;
+        started_at?: string | null;
+        finished_at?: string | null;
+        allow_failure?: boolean;
+      }>
+    >(`/projects/${pid}/pipelines/${encodeURIComponent(pipelineId)}/jobs?per_page=100`);
+
+    return raw.map((j) => ({
+      id: String(j.id),
+      name: j.name,
+      stage: j.stage,
+      status: mapPipelineStatus(j.status),
+      durationSec: typeof j.duration === 'number' ? Math.round(j.duration) : undefined,
+      webUrl: j.web_url,
+      startedAt: j.started_at ?? undefined,
+      finishedAt: j.finished_at ?? undefined,
+      allowFailure: j.allow_failure,
+    }));
+  }
+
+  async retryPipeline(projectId: string, pipelineId: string): Promise<PipelineRun> {
+    const pid = encodeURIComponent(projectId);
+    const p = await this.request<{
+      id: number;
+      iid?: number;
+      sha: string;
+      ref: string;
+      status: string;
+      source?: string;
+      web_url: string;
+      created_at: string;
+      updated_at: string;
+      user?: GitLabUserRaw;
+    }>(`/projects/${pid}/pipelines/${encodeURIComponent(pipelineId)}/retry`, {
+      method: 'POST',
+    });
+
+    return {
+      id: String(p.id),
+      iid: p.iid,
+      accountId: this.accountId,
+      provider: 'gitlab',
+      projectId,
+      ref: p.ref,
+      sha: p.sha,
+      status: mapPipelineStatus(p.status),
+      source: p.source,
+      webUrl: p.web_url,
+      createdAt: p.created_at,
+      updatedAt: p.updated_at,
+      actor: p.user ? mapUser(p.user) : undefined,
+    };
   }
 }

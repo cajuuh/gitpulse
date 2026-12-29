@@ -2,14 +2,24 @@ import type {
   AccountConfig,
   CommitNode,
   CreateMergeRequestInput,
+  EnvironmentDeployment,
   MergeRequest,
   MergeRequestComment,
   MergeRequestDiffFile,
   MergeRequestReviewer,
+  PipelineJob,
+  PipelineRun,
   PipelineStatus,
+  ProjectPipelinesOverview,
   ProviderUser,
 } from '../types/index.js';
-import type { GitProvider, ListMergeRequestsOptions, MergeOptions } from './types.js';
+import {
+  classifyEnvironmentTier,
+  resolveVersionForSha,
+  type GitProvider,
+  type ListMergeRequestsOptions,
+  type MergeOptions,
+} from './types.js';
 
 interface GitHubUserRaw {
   id: number;
@@ -485,5 +495,281 @@ export class GitHubProvider implements GitProvider {
       refs: [],
       message: c.commit.message.split('\n')[0],
     }));
+  }
+
+  private mapWorkflowRunStatus(status: string | null, conclusion: string | null): PipelineStatus {
+    if (status === 'queued' || status === 'waiting' || status === 'requested' || status === 'pending') {
+      return 'pending';
+    }
+    if (status === 'in_progress') return 'running';
+    if (status === 'completed') {
+      switch (conclusion) {
+        case 'success':
+        case 'neutral':
+          return 'success';
+        case 'failure':
+        case 'timed_out':
+        case 'action_required':
+          return 'failed';
+        case 'cancelled':
+        case 'skipped':
+        case 'stale':
+          return 'canceled';
+        default:
+          return 'none';
+      }
+    }
+    return 'none';
+  }
+
+  async getPipelinesOverview(projectId: string, limit = 30): Promise<ProjectPipelinesOverview> {
+    const [runsData, deploymentsRaw, tagsRaw] = await Promise.all([
+      this.request<{
+        workflow_runs: Array<{
+          id: number;
+          run_number?: number;
+          name?: string;
+          head_branch: string | null;
+          head_sha: string;
+          status: string | null;
+          conclusion: string | null;
+          event?: string;
+          html_url: string;
+          created_at: string;
+          updated_at: string;
+          run_started_at?: string;
+          actor?: GitHubUserRaw;
+        }>;
+      }>(`/repos/${projectId}/actions/runs?per_page=${limit}`).catch(() => ({ workflow_runs: [] })),
+      this.request<
+        Array<{
+          id: number;
+          sha: string;
+          ref: string;
+          environment: string;
+          created_at: string;
+          updated_at: string;
+          creator?: GitHubUserRaw;
+        }>
+      >(`/repos/${projectId}/deployments?per_page=40`).catch(() => []),
+      this.request<Array<{ name: string; commit: { sha: string } }>>(
+        `/repos/${projectId}/tags?per_page=50`,
+      ).catch(() => []),
+    ]);
+
+    const tagsBySha: Record<string, string[]> = {};
+    for (const tag of tagsRaw) {
+      if (!tag.commit?.sha) continue;
+      if (!tagsBySha[tag.commit.sha]) tagsBySha[tag.commit.sha] = [];
+      tagsBySha[tag.commit.sha].push(tag.name);
+    }
+
+    const pipelines: PipelineRun[] = runsData.workflow_runs.map((r) => {
+      const startMs = r.run_started_at ? new Date(r.run_started_at).getTime() : NaN;
+      const endMs = new Date(r.updated_at).getTime();
+      const durationSec =
+        r.status === 'completed' && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+          ? Math.round((endMs - startMs) / 1000)
+          : undefined;
+      return {
+        id: String(r.id),
+        iid: r.run_number,
+        accountId: this.accountId,
+        provider: 'github',
+        projectId,
+        ref: r.head_branch ?? 'detached',
+        sha: r.head_sha,
+        status: this.mapWorkflowRunStatus(r.status, r.conclusion),
+        source: r.event,
+        name: r.name,
+        webUrl: r.html_url,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        durationSec,
+        actor: r.actor ? mapUser(r.actor) : undefined,
+      };
+    });
+
+    const latestByEnv = new Map<string, (typeof deploymentsRaw)[number]>();
+    for (const dep of deploymentsRaw) {
+      const key = dep.environment.toLowerCase();
+      if (!latestByEnv.has(key)) latestByEnv.set(key, dep);
+    }
+
+    const envMap = new Map<string, EnvironmentDeployment>();
+    await Promise.all(
+      Array.from(latestByEnv.entries()).map(async ([key, dep]) => {
+        const statuses = await this.request<
+          Array<{ state: string; environment_url?: string; target_url?: string }>
+        >(`/repos/${projectId}/deployments/${dep.id}/statuses?per_page=1`).catch(() => []);
+        const latestStatus = statuses[0];
+        let mappedStatus: PipelineStatus = 'pending';
+        if (latestStatus) {
+          switch (latestStatus.state) {
+            case 'success':
+              mappedStatus = 'success';
+              break;
+            case 'failure':
+            case 'error':
+              mappedStatus = 'failed';
+              break;
+            case 'in_progress':
+              mappedStatus = 'running';
+              break;
+            case 'inactive':
+              mappedStatus = 'canceled';
+              break;
+            default:
+              mappedStatus = 'pending';
+          }
+        }
+        const { version, tag } = resolveVersionForSha(dep.sha, dep.ref, tagsBySha);
+        envMap.set(key, {
+          id: String(dep.id),
+          environmentName: dep.environment,
+          tier: classifyEnvironmentTier(dep.environment),
+          status: mappedStatus,
+          version,
+          tag,
+          sha: dep.sha,
+          ref: dep.ref,
+          deployedAt: dep.updated_at ?? dep.created_at,
+          deployedBy: dep.creator ? mapUser(dep.creator) : undefined,
+          externalUrl: latestStatus?.environment_url,
+          webUrl: latestStatus?.target_url,
+          source: 'environment',
+        });
+      }),
+    );
+
+    const hasTier = (tier: EnvironmentDeployment['tier']) =>
+      Array.from(envMap.values()).some((e) => e.tier === tier);
+
+    const inferFromBranch = (
+      tier: 'dev' | 'uat' | 'prod',
+      defaultName: string,
+      matcher: (p: PipelineRun) => boolean,
+    ) => {
+      if (hasTier(tier)) return;
+      const match =
+        pipelines.find((p) => p.status === 'success' && matcher(p)) ??
+        pipelines.find((p) => matcher(p));
+      if (!match) return;
+      const { version, tag } = resolveVersionForSha(match.sha, match.ref, tagsBySha);
+      envMap.set(`__inferred_${tier}`, {
+        id: `inferred-${tier}`,
+        environmentName: defaultName,
+        tier,
+        status: match.status,
+        version,
+        tag,
+        sha: match.sha,
+        ref: match.ref,
+        deployedAt: match.updatedAt,
+        deployedBy: match.actor,
+        pipelineId: match.id,
+        pipelineUrl: match.webUrl,
+        source: 'branch',
+      });
+    };
+
+    inferFromBranch('dev', 'dev', (p) => /^(dev|develop|development)$/i.test(p.ref));
+    inferFromBranch('uat', 'uat', (p) => /^(uat|staging|stage|preprod)$/i.test(p.ref));
+    inferFromBranch(
+      'prod',
+      'prod',
+      (p) => /^(prod|production|main|master)$/i.test(p.ref) || /^v\d+\.\d+/i.test(p.ref),
+    );
+
+    const tierOrder: Record<EnvironmentDeployment['tier'], number> = {
+      dev: 0,
+      uat: 1,
+      prod: 2,
+      other: 3,
+    };
+    const environments = Array.from(envMap.values()).sort(
+      (a, b) => tierOrder[a.tier] - tierOrder[b.tier] || a.environmentName.localeCompare(b.environmentName),
+    );
+
+    return {
+      accountId: this.accountId,
+      provider: 'github',
+      projectId,
+      projectName: projectId.split('/').pop() ?? projectId,
+      environments,
+      pipelines,
+      tagsBySha,
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  async getPipelineJobs(projectId: string, pipelineId: string): Promise<PipelineJob[]> {
+    const data = await this.request<{
+      jobs: Array<{
+        id: number;
+        name: string;
+        status: string;
+        conclusion: string | null;
+        html_url?: string;
+        started_at?: string | null;
+        completed_at?: string | null;
+      }>;
+    }>(`/repos/${projectId}/actions/runs/${encodeURIComponent(pipelineId)}/jobs?per_page=100`);
+
+    return data.jobs.map((j) => {
+      const startMs = j.started_at ? new Date(j.started_at).getTime() : NaN;
+      const endMs = j.completed_at ? new Date(j.completed_at).getTime() : NaN;
+      const durationSec =
+        Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+          ? Math.round((endMs - startMs) / 1000)
+          : undefined;
+      return {
+        id: String(j.id),
+        name: j.name,
+        stage: 'workflow',
+        status: this.mapWorkflowRunStatus(j.status, j.conclusion),
+        durationSec,
+        webUrl: j.html_url,
+        startedAt: j.started_at ?? undefined,
+        finishedAt: j.completed_at ?? undefined,
+      };
+    });
+  }
+
+  async retryPipeline(projectId: string, pipelineId: string): Promise<PipelineRun> {
+    await this.request<void>(`/repos/${projectId}/actions/runs/${encodeURIComponent(pipelineId)}/rerun`, {
+      method: 'POST',
+    });
+    const r = await this.request<{
+      id: number;
+      run_number?: number;
+      name?: string;
+      head_branch: string | null;
+      head_sha: string;
+      status: string | null;
+      conclusion: string | null;
+      event?: string;
+      html_url: string;
+      created_at: string;
+      updated_at: string;
+      actor?: GitHubUserRaw;
+    }>(`/repos/${projectId}/actions/runs/${encodeURIComponent(pipelineId)}`);
+
+    return {
+      id: String(r.id),
+      iid: r.run_number,
+      accountId: this.accountId,
+      provider: 'github',
+      projectId,
+      ref: r.head_branch ?? 'detached',
+      sha: r.head_sha,
+      status: this.mapWorkflowRunStatus(r.status, r.conclusion),
+      source: r.event,
+      name: r.name,
+      webUrl: r.html_url,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      actor: r.actor ? mapUser(r.actor) : undefined,
+    };
   }
 }
