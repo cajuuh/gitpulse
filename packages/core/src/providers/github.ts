@@ -74,10 +74,11 @@ export class GitHubProvider implements GitProvider {
   constructor(config: AccountConfig) {
     this.accountId = config.id;
     this.token = config.token;
-    const clean = config.baseUrl.replace(/\/+$/, '');
-    this.apiBase = clean.includes('github.com') && !clean.includes('api.github.com')
+    const raw = config.baseUrl.trim().replace(/\/+$/, '');
+    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    this.apiBase = withProto.includes('github.com') && !withProto.includes('api.github.com')
       ? 'https://api.github.com'
-      : clean;
+      : withProto;
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {

@@ -100,20 +100,46 @@ export class GitLabProvider implements GitProvider {
   constructor(config: AccountConfig) {
     this.accountId = config.id;
     this.token = config.token;
-    const clean = config.baseUrl.replace(/\/+$/, '');
-    this.apiBase = clean.endsWith('/api/v4') ? clean : `${clean}/api/v4`;
+    const raw = config.baseUrl.trim().replace(/\/+$/, '');
+    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    this.apiBase = withProto.endsWith('/api/v4') ? withProto : `${withProto}/api/v4`;
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const res = await fetch(`${this.apiBase}${path}`, {
-      ...init,
-      signal: init.signal ?? AbortSignal.timeout(15000),
-      headers: {
-        'PRIVATE-TOKEN': this.token,
-        'Content-Type': 'application/json',
-        ...(init.headers ?? {}),
-      },
-    });
+    const url = `${this.apiBase}${path}`;
+    let res: Response | undefined;
+    let lastErr: unknown;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        res = await fetch(url, {
+          ...init,
+          signal: init.signal ?? AbortSignal.timeout(15000),
+          headers: {
+            'PRIVATE-TOKEN': this.token,
+            'Content-Type': 'application/json',
+            ...(init.headers ?? {}),
+          },
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+      }
+    }
+
+    if (!res) {
+      const cause =
+        lastErr && typeof lastErr === 'object' && 'cause' in lastErr
+          ? (lastErr as { cause?: { code?: string; message?: string } }).cause
+          : undefined;
+      const detail = cause?.code || cause?.message || (lastErr instanceof Error ? lastErr.message : String(lastErr));
+      throw new Error(`GitLab network error (${url}): ${detail}`);
+    }
+
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new Error(`GitLab API ${res.status} (${path}): ${text || res.statusText}`);
@@ -505,7 +531,7 @@ export class GitLabProvider implements GitProvider {
           commit?: { id: string; short_id?: string };
           pipeline?: { id: number; sha?: string; ref?: string; web_url?: string };
         }>
-      >(`/projects/${pid}/jobs?scope[]=success&per_page=100`).catch(() => []),
+      >(`/projects/${pid}/jobs?scope[]=success&per_page=50`).catch(() => []),
       this.request<
         Array<{
           id: number;
