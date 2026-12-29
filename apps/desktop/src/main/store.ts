@@ -1,6 +1,6 @@
 import { app, safeStorage } from 'electron';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { AccountConfig, ThemeId, ThemeMode } from '@gitpulse/core';
 
 export interface AppConfig {
@@ -24,9 +24,29 @@ const DEFAULT_CONFIG: AppConfig = {
   uiScale: 1.1,
 };
 
+let migratedLegacyData = false;
+
 function getDataDir(): string {
   const dir = app.getPath('userData');
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  if (!migratedLegacyData) {
+    migratedLegacyData = true;
+    // Before app.setName('gitpulse'), userData lived under <config>/@gitpulse/desktop
+    const legacyDir = join(dirname(dir), '@gitpulse', 'desktop');
+    if (legacyDir !== dir && existsSync(legacyDir)) {
+      for (const name of ['config.json', 'accounts.enc']) {
+        const src = join(legacyDir, name);
+        const dst = join(dir, name);
+        if (existsSync(src) && !existsSync(dst)) {
+          try {
+            copyFileSync(src, dst);
+          } catch {
+            // Ignore migration copy errors
+          }
+        }
+      }
+    }
+  }
   return dir;
 }
 
