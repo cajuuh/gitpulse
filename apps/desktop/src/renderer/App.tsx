@@ -222,6 +222,21 @@ export const App: React.FC = () => {
   }, [activeThemeId]);
 
   useEffect(() => {
+    const syncActivity = () => {
+      document.body.classList.toggle('app-inactive', document.hidden || !document.hasFocus());
+    };
+    syncActivity();
+    window.addEventListener('blur', syncActivity);
+    window.addEventListener('focus', syncActivity);
+    document.addEventListener('visibilitychange', syncActivity);
+    return () => {
+      window.removeEventListener('blur', syncActivity);
+      window.removeEventListener('focus', syncActivity);
+      document.removeEventListener('visibilitychange', syncActivity);
+    };
+  }, []);
+
+  useEffect(() => {
     if (config.themeMode !== 'system' && config.themeMode !== undefined) return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => {

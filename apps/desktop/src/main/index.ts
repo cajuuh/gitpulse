@@ -20,11 +20,11 @@ let pollTimer: NodeJS.Timeout | null = null;
 // Suppress noisy Chromium Linux dbus/vsync stderr logs and use native Wayland on Fedora
 app.setName('gitpulse');
 app.commandLine.appendSwitch('log-level', '3');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=128');
 if (process.platform === 'linux') {
   process.env.CHROME_DESKTOP = 'gitpulse.desktop';
   app.commandLine.appendSwitch('class', 'gitpulse');
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
-  app.commandLine.appendSwitch('disable-gpu-vsync');
 }
 
 const notificationEngine = new NotificationEngine();
@@ -34,7 +34,16 @@ let notificationHistory: NotificationEvent[] = [];
 let activePoll: Promise<void> | null = null;
 let rerunPollRequested = false;
 const avatarCache = new Map<string, string | null>();
+const MAX_AVATAR_CACHE_ENTRIES = 100;
 const accountUserCache = new Map<string, { emails: string[]; names: string[]; avatarUrl: string } | null>();
+
+function setCachedAvatar(key: string, value: string | null): void {
+  if (avatarCache.size >= MAX_AVATAR_CACHE_ENTRIES && !avatarCache.has(key)) {
+    const oldestKey = avatarCache.keys().next().value;
+    if (oldestKey !== undefined) avatarCache.delete(oldestKey);
+  }
+  avatarCache.set(key, value);
+}
 
 async function getAccountProfile(acc: AccountConfig) {
   if (accountUserCache.has(acc.id)) return accountUserCache.get(acc.id) ?? null;
@@ -122,7 +131,7 @@ async function resolveProviderAvatar(
     const url = ghNoreply[1]
       ? `https://avatars.githubusercontent.com/u/${ghNoreply[1]}?s=48`
       : `https://avatars.githubusercontent.com/${ghNoreply[2]}?s=48`;
-    avatarCache.set(cacheKey, url);
+    setCachedAvatar(cacheKey, url);
     return url;
   }
 
@@ -132,7 +141,7 @@ async function resolveProviderAvatar(
       profile &&
       ((key && profile.emails.includes(key)) || (nameKey && profile.names.includes(nameKey)))
     ) {
-      avatarCache.set(cacheKey, profile.avatarUrl);
+      setCachedAvatar(cacheKey, profile.avatarUrl);
       return profile.avatarUrl;
     }
 
@@ -151,7 +160,7 @@ async function resolveProviderAvatar(
           const users = (await usersRes.json()) as Array<{ avatar_url?: string }>;
           const url = users[0]?.avatar_url;
           if (url && !url.includes('gravatar.com')) {
-            avatarCache.set(cacheKey, url);
+            setCachedAvatar(cacheKey, url);
             return url;
           }
         }
@@ -171,7 +180,7 @@ async function resolveProviderAvatar(
           const data = (await res.json()) as { items?: Array<{ avatar_url?: string }> };
           const url = data.items?.[0]?.avatar_url;
           if (url) {
-            avatarCache.set(cacheKey, url);
+            setCachedAvatar(cacheKey, url);
             return url;
           }
         }
@@ -181,7 +190,7 @@ async function resolveProviderAvatar(
     }
   }
 
-  avatarCache.set(cacheKey, null);
+  setCachedAvatar(cacheKey, null);
   return null;
 }
 
@@ -272,6 +281,7 @@ function openMainWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      backgroundThrottling: true,
     },
   });
 
