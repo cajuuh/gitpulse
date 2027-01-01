@@ -604,7 +604,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       onClick={() => selectedMR && void fetchComments(selectedMR)}
                       title="Refresh comments"
                     >
-                      <Icon name="refresh" size={10} />
+                      <Icon name="refresh" size={10} className={commentsLoading ? 'spin-icon-ccw' : ''} />
                     </button>
                   </span>
                   <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>

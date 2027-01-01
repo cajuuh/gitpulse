@@ -392,7 +392,7 @@ export const App: React.FC = () => {
             onClick={() => void handleRefreshAll()}
             title={refreshing ? 'Refreshing Repo & Polling MRs...' : 'Refresh Repo & Poll MRs'}
           >
-            <Icon name="refresh" size={14} className={refreshing ? 'spin-icon' : ''} />
+            <Icon name="refresh" size={14} className={refreshing ? 'spin-icon-ccw' : ''} />
           </button>
           <button
             className="btn btn-icon"

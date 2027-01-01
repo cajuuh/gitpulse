@@ -830,9 +830,19 @@ pre,
   to { transform: rotate(360deg); }
 }
 
+@keyframes spin-ccw-360 {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(-360deg); }
+}
+
 .spin-icon {
   display: inline-block;
   animation: spin-360 1.1s linear infinite;
+}
+
+.spin-icon-ccw {
+  display: inline-block;
+  animation: spin-ccw-360 1.1s linear infinite;
 }
 
 /* ================================
