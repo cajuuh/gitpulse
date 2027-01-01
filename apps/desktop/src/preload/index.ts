@@ -5,6 +5,9 @@ import type {
   MergeRequest,
   MergeRequestComment,
   NotificationEvent,
+  PipelineJob,
+  PipelineRun,
+  ProjectPipelinesOverview,
   ProviderUser,
 } from '@gitpulse/core';
 import type { RepoSnapshot } from '../main/git.js';
@@ -46,6 +49,9 @@ export interface GitPulseBridge {
     resolved: boolean,
   ) => Promise<void>;
   markAllNotificationsRead: () => Promise<NotificationEvent[]>;
+  getPipelinesOverview: (accountId: string, projectId: string, limit?: number) => Promise<ProjectPipelinesOverview>;
+  getPipelineJobs: (accountId: string, projectId: string, pipelineId: string) => Promise<PipelineJob[]>;
+  retryPipeline: (accountId: string, projectId: string, pipelineId: string) => Promise<PipelineRun>;
   openExternal: (url: string) => Promise<void>;
   copyText: (text: string) => Promise<void>;
   setZoomFactor: (factor: number) => void;
@@ -86,6 +92,12 @@ const bridge: GitPulseBridge = {
   resolveThread: (accountId, projectId, iid, threadId, resolved) =>
     ipcRenderer.invoke('mr:resolveThread', accountId, projectId, iid, threadId, resolved),
   markAllNotificationsRead: () => ipcRenderer.invoke('notifications:markAllRead'),
+  getPipelinesOverview: (accountId, projectId, limit) =>
+    ipcRenderer.invoke('pipelines:overview', accountId, projectId, limit),
+  getPipelineJobs: (accountId, projectId, pipelineId) =>
+    ipcRenderer.invoke('pipelines:jobs', accountId, projectId, pipelineId),
+  retryPipeline: (accountId, projectId, pipelineId) =>
+    ipcRenderer.invoke('pipelines:retry', accountId, projectId, pipelineId),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   copyText: (text) => ipcRenderer.invoke('clipboard:writeText', text),
   setZoomFactor: (factor) => {

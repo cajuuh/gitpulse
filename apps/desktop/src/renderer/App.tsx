@@ -12,6 +12,7 @@ import type { RepoSnapshot } from '../main/git.js';
 import type { AppConfig } from '../main/store.js';
 import { applyDesktopTheme, resolveDesktopTheme } from './theme.js';
 import { CommitGraph } from './components/CommitGraph.js';
+import { PipelinesView } from './components/PipelinesView.js';
 import { Sidebar } from './components/Sidebar.js';
 import { RightInspector } from './components/RightInspector.js';
 import { CreateMRModal, NotificationsModal, SettingsModal } from './components/Modals.js';
@@ -30,6 +31,15 @@ export const App: React.FC = () => {
   const [repo, setRepo] = useState<RepoSnapshot | null>(null);
   const [mergeRequests, setMergeRequests] = useState<MergeRequest[]>([]);
   const [notifications, setNotifications] = useState<NotificationEvent[]>([]);
+
+  const [activeTab, setActiveTab] = useState<'graph' | 'pipelines'>(() => {
+    const saved = localStorage.getItem('gitpulse.activeTab');
+    return saved === 'pipelines' ? 'pipelines' : 'graph';
+  });
+  const [pipelineBadge, setPipelineBadge] = useState<{ running: number; failed: number }>({
+    running: 0,
+    failed: 0,
+  });
 
   const [inspectorMode, setInspectorMode] = useState<'working' | 'commit' | 'mr'>('working');
   const [selectedCommit, setSelectedCommit] = useState<GraphRow | null>(null);
@@ -72,6 +82,10 @@ export const App: React.FC = () => {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  useEffect(() => {
+    localStorage.setItem('gitpulse.activeTab', activeTab);
+  }, [activeTab]);
 
   useEffect(() => {
     localStorage.setItem('gitpulse.sidebarOpen', String(sidebarOpen));
@@ -126,6 +140,12 @@ export const App: React.FC = () => {
       } else if (key === 'j') {
         e.preventDefault();
         setInspectorOpen((v) => !v);
+      } else if (key === '1') {
+        e.preventDefault();
+        setActiveTab('graph');
+      } else if (key === '2') {
+        e.preventDefault();
+        setActiveTab('pipelines');
       } else if (e.key === '=' || e.key === '+') {
         e.preventDefault();
         updateScale((config.uiScale ?? 1.1) + 0.1);
@@ -168,6 +188,10 @@ export const App: React.FC = () => {
     return window.gitpulse.onMRsUpdated((data) => {
       setMergeRequests(data.mergeRequests);
       setNotifications(data.notifications);
+      setSelectedMR((prev) => {
+        if (!prev) return prev;
+        return data.mergeRequests.find((m) => m.key === prev.key) ?? prev;
+      });
     });
   }, [loadRepo]);
 
@@ -308,6 +332,36 @@ export const App: React.FC = () => {
           >
             <Icon name="git-pull-request" size={13} /> Create MR
           </button>
+
+          <span className="toolbar-divider" />
+
+          <div className="view-tab-switcher" role="tablist" aria-label="Workspace View">
+            <button
+              role="tab"
+              aria-selected={activeTab === 'graph'}
+              className={`view-tab-btn ${activeTab === 'graph' ? 'active' : ''}`}
+              onClick={() => setActiveTab('graph')}
+              title="Commit Graph (Ctrl/Cmd+1)"
+            >
+              <Icon name="git-commit" size={13} />
+              <span>Graph</span>
+            </button>
+            <button
+              role="tab"
+              aria-selected={activeTab === 'pipelines'}
+              className={`view-tab-btn ${activeTab === 'pipelines' ? 'active' : ''}`}
+              onClick={() => setActiveTab('pipelines')}
+              title="Pipelines & Environment Versions (Ctrl/Cmd+2)"
+            >
+              <Icon name="rocket" size={13} />
+              <span>Pipelines</span>
+              {pipelineBadge.running > 0 ? (
+                <span className="tab-live-dot is-running" title={`${pipelineBadge.running} running`} />
+              ) : pipelineBadge.failed > 0 ? (
+                <span className="tab-live-dot is-failed" title={`${pipelineBadge.failed} recent failed`} />
+              ) : null}
+            </button>
+          </div>
         </div>
 
         <div className="toolbar-group">
@@ -458,21 +512,31 @@ export const App: React.FC = () => {
         )}
 
         <section className="graph-pane">
-          <CommitGraph
-            rows={repo?.graphRows ?? []}
-            selectedHash={inspectorMode === 'commit' ? selectedCommit?.commit.hash ?? null : null}
-            onSelectCommit={(row) => {
-              setSelectedCommit(row);
-              setInspectorMode('commit');
-              if (isDrawerMode) setInspectorOpen(true);
-            }}
-            mergeRequests={mergeRequests}
-            onSelectMR={(mr) => {
-              setSelectedMR(mr);
-              setInspectorMode('mr');
-              if (isDrawerMode) setInspectorOpen(true);
-            }}
-          />
+          {activeTab === 'graph' ? (
+            <CommitGraph
+              rows={repo?.graphRows ?? []}
+              selectedHash={inspectorMode === 'commit' ? selectedCommit?.commit.hash ?? null : null}
+              onSelectCommit={(row) => {
+                setSelectedCommit(row);
+                setInspectorMode('commit');
+                if (isDrawerMode) setInspectorOpen(true);
+              }}
+              mergeRequests={mergeRequests}
+              onSelectMR={(mr) => {
+                setSelectedMR(mr);
+                setInspectorMode('mr');
+                if (isDrawerMode) setInspectorOpen(true);
+              }}
+            />
+          ) : (
+            <PipelinesView
+              repo={repo}
+              accounts={accounts}
+              mergeRequests={mergeRequests}
+              onOpenSettings={() => setShowSettings(true)}
+              onStatusChange={setPipelineBadge}
+            />
+          )}
         </section>
 
         {!isDrawerMode && inspectorOpen && (
@@ -551,6 +615,7 @@ export const App: React.FC = () => {
             if (found) {
               setSelectedMR(found);
               setInspectorMode('mr');
+              setInspectorOpen(true);
             }
           }}
           onClose={() => setShowNotifications(false)}

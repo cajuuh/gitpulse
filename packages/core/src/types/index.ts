@@ -143,3 +143,65 @@ export interface NotificationEvent {
   timestamp: string;
   read: boolean;
 }
+
+export interface PipelineJob {
+  id: string;
+  name: string;
+  stage: string;
+  status: PipelineStatus;
+  durationSec?: number;
+  webUrl?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  allowFailure?: boolean;
+}
+
+export interface PipelineRun {
+  id: string;
+  iid?: number;
+  accountId: string;
+  provider: ProviderType;
+  projectId: string;
+  ref: string;
+  sha: string;
+  status: PipelineStatus;
+  source?: string;
+  name?: string;
+  webUrl: string;
+  createdAt: string;
+  updatedAt: string;
+  durationSec?: number;
+  actor?: ProviderUser;
+  jobs?: PipelineJob[];
+}
+
+export type EnvironmentTier = 'dev' | 'uat' | 'prod' | 'other';
+
+export interface EnvironmentDeployment {
+  id: string;
+  environmentName: string;
+  tier: EnvironmentTier;
+  status: PipelineStatus;
+  version: string;
+  tag?: string;
+  sha: string;
+  ref: string;
+  deployedAt: string;
+  deployedBy?: ProviderUser;
+  pipelineId?: string;
+  pipelineUrl?: string;
+  externalUrl?: string;
+  webUrl?: string;
+  source: 'environment' | 'job' | 'branch';
+}
+
+export interface ProjectPipelinesOverview {
+  accountId: string;
+  provider: ProviderType;
+  projectId: string;
+  projectName: string;
+  environments: EnvironmentDeployment[];
+  pipelines: PipelineRun[];
+  tagsBySha: Record<string, string[]>;
+  fetchedAt: string;
+}

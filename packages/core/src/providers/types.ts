@@ -1,9 +1,13 @@
 import type {
   CommitNode,
   CreateMergeRequestInput,
+  EnvironmentTier,
   MergeRequest,
   MergeRequestComment,
   MergeRequestDiffFile,
+  PipelineJob,
+  PipelineRun,
+  ProjectPipelinesOverview,
   ProviderType,
   ProviderUser,
 } from '../types/index.js';
@@ -38,6 +42,9 @@ export interface GitProvider {
   resolveThread(projectId: string, iid: number, threadId: string, resolved: boolean): Promise<void>;
   getMergeRequestDiffs(projectId: string, iid: number): Promise<MergeRequestDiffFile[]>;
   getCommitHistory(projectId: string, branch?: string, limit?: number): Promise<CommitNode[]>;
+  getPipelinesOverview(projectId: string, limit?: number): Promise<ProjectPipelinesOverview>;
+  getPipelineJobs(projectId: string, pipelineId: string): Promise<PipelineJob[]>;
+  retryPipeline(projectId: string, pipelineId: string): Promise<PipelineRun>;
 }
 
 export interface ParsedRemote {
@@ -85,4 +92,35 @@ export function parseRemoteUrl(remoteUrl: string): ParsedRemote | null {
       : undefined;
 
   return { host, projectPath, providerHint };
+}
+
+/**
+ * Classifies an environment or branch name into DEV, UAT, PROD, or other.
+ */
+export function classifyEnvironmentTier(name: string): EnvironmentTier {
+  const n = name.trim().toLowerCase();
+  if (!n) return 'other';
+  if (/(^|[\/_\-\s])(uat|staging|stage|preprod|pre-prod|rc)([\/_\-\s]|$)/.test(n)) return 'uat';
+  if (/(^|[\/_\-\s])(prod|production|live)([\/_\-\s]|$)/.test(n)) return 'prod';
+  if (/(^|[\/_\-\s])(dev|develop|development|preview|sandbox|qa)([\/_\-\s]|$)/.test(n)) return 'dev';
+  return 'other';
+}
+
+/**
+ * Resolves a human-friendly version string for a commit SHA using tags or ref name.
+ */
+export function resolveVersionForSha(
+  sha: string,
+  ref: string,
+  tagsBySha: Record<string, string[]>,
+): { version: string; tag?: string } {
+  const tags = tagsBySha[sha] ?? [];
+  const semverTag = tags.find((t) => /^v?\d+\.\d+/i.test(t)) ?? tags[0];
+  if (semverTag) {
+    return { version: semverTag, tag: semverTag };
+  }
+  if (ref && /^v?\d+\.\d+/i.test(ref)) {
+    return { version: ref, tag: ref };
+  }
+  return { version: sha ? sha.slice(0, 8) : ref || 'unknown' };
 }

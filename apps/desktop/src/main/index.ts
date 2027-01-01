@@ -18,8 +18,11 @@ let isQuitting = false;
 let pollTimer: NodeJS.Timeout | null = null;
 
 // Suppress noisy Chromium Linux dbus/vsync stderr logs and use native Wayland on Fedora
+app.setName('gitpulse');
 app.commandLine.appendSwitch('log-level', '3');
 if (process.platform === 'linux') {
+  process.env.CHROME_DESKTOP = 'gitpulse.desktop';
+  app.commandLine.appendSwitch('class', 'gitpulse');
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('disable-gpu-vsync');
 }
@@ -191,7 +194,17 @@ if (!gotLock) {
 
 function createTrayIcon() {
   const isMac = process.platform === 'darwin';
-  // Crisp Option 5 (Merged Fork AM Pulse) tray icon: template monochrome on macOS, dark-magic phosphor on Linux
+  if (!isMac) {
+    // Linux libappindicator / StatusNotifierItem (and GNOME AppIndicator / Dash2Dock)
+    // cannot decode SVG data URLs reliably and fall back to a 3-dot icon; use the PNG asset.
+    const pngPath = join(app.getAppPath(), 'build/icon.png');
+    const pngImg = nativeImage.createFromPath(pngPath);
+    if (!pngImg.isEmpty()) {
+      return pngImg.resize({ width: 22, height: 22, quality: 'best' });
+    }
+  }
+
+  // Crisp Option 5 (Merged Fork AM Pulse) tray icon: template monochrome on macOS
   const upperColor = isMac ? '#000000' : '#d2a3f8';
   const lowerColor = isMac ? '#000000' : '#6cc5f5';
   const svg = isMac
@@ -538,6 +551,30 @@ function registerIpc(): void {
     updateTrayMenu();
     return notificationHistory;
   });
+  ipcMain.handle(
+    'pipelines:overview',
+    async (_e, accountId: string, projectId: string, limit?: number) => {
+      const acc = loadAccounts().find((a) => a.id === accountId);
+      if (!acc) throw new Error('Account not found');
+      return createProvider(acc).getPipelinesOverview(projectId, limit);
+    },
+  );
+  ipcMain.handle(
+    'pipelines:jobs',
+    async (_e, accountId: string, projectId: string, pipelineId: string) => {
+      const acc = loadAccounts().find((a) => a.id === accountId);
+      if (!acc) throw new Error('Account not found');
+      return createProvider(acc).getPipelineJobs(projectId, pipelineId);
+    },
+  );
+  ipcMain.handle(
+    'pipelines:retry',
+    async (_e, accountId: string, projectId: string, pipelineId: string) => {
+      const acc = loadAccounts().find((a) => a.id === accountId);
+      if (!acc) throw new Error('Account not found');
+      return createProvider(acc).retryPipeline(projectId, pipelineId);
+    },
+  );
   ipcMain.handle('shell:openExternal', (_e, url: string) => shell.openExternal(url));
   ipcMain.handle('clipboard:writeText', (_e, text: string) => clipboard.writeText(text));
 }
