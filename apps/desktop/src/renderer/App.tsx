@@ -15,7 +15,7 @@ import { CommitGraph } from './components/CommitGraph.js';
 import { PipelinesView } from './components/PipelinesView.js';
 import { Sidebar } from './components/Sidebar.js';
 import { RightInspector } from './components/RightInspector.js';
-import { CreateMRModal, NotificationsModal, SettingsModal } from './components/Modals.js';
+import { AccountsModal, CreateMRModal, NotificationsModal, SettingsModal } from './components/Modals.js';
 
 export const App: React.FC = () => {
   const [config, setConfig] = useState<AppConfig>({
@@ -46,6 +46,7 @@ export const App: React.FC = () => {
   const [selectedMR, setSelectedMR] = useState<MergeRequest | null>(null);
 
   const [showCreateMR, setShowCreateMR] = useState(false);
+  const [showAccounts, setShowAccounts] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -426,7 +427,7 @@ export const App: React.FC = () => {
           </button>
           <button
             className="btn btn-icon"
-            onClick={() => setShowSettings(true)}
+            onClick={() => setShowAccounts(true)}
             title={
               accounts.length > 0
                 ? `PAT Connected (${accounts.length} active account${accounts.length === 1 ? '' : 's'})`
@@ -545,7 +546,7 @@ export const App: React.FC = () => {
               repo={repo}
               accounts={accounts}
               mergeRequests={mergeRequests}
-              onOpenSettings={() => setShowSettings(true)}
+              onOpenSettings={() => setShowAccounts(true)}
               onStatusChange={setPipelineBadge}
             />
           )}
@@ -592,15 +593,12 @@ export const App: React.FC = () => {
         />
       )}
 
-      {showSettings && (
-        <SettingsModal
+      {showAccounts && (
+        <AccountsModal
           accounts={accounts}
-          config={config}
-          onSave={async (nextAccounts, nextConfig) => {
+          onSave={async (nextAccounts) => {
             const savedAccs = await window.gitpulse.saveAccounts(nextAccounts);
-            const savedCfg = await window.gitpulse.setConfig(nextConfig);
             setAccounts(savedAccs);
-            setConfig(savedCfg);
             if (savedAccs.length > 0) {
               setStatusBanner({
                 type: 'success',
@@ -608,8 +606,21 @@ export const App: React.FC = () => {
               });
               void window.gitpulse.pollMRsNow();
             } else {
-              setStatusBanner({ type: 'success', text: 'Settings saved (no active PATs).' });
+              setStatusBanner({ type: 'success', text: 'Accounts saved (no active PATs).' });
             }
+            window.setTimeout(() => setStatusBanner((cur) => (cur?.type === 'success' ? null : cur)), 4000);
+          }}
+          onClose={() => setShowAccounts(false)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          config={config}
+          onSave={async (nextConfig) => {
+            const savedCfg = await window.gitpulse.setConfig(nextConfig);
+            setConfig(savedCfg);
+            setStatusBanner({ type: 'success', text: 'Settings saved.' });
             window.setTimeout(() => setStatusBanner((cur) => (cur?.type === 'success' ? null : cur)), 4000);
           }}
           onClose={() => setShowSettings(false)}
@@ -664,7 +675,7 @@ export const App: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <span>{repo ? `${repo.statusFiles.length} changes` : ''}</span>
           <span
-            onClick={() => setShowSettings(true)}
+            onClick={() => setShowAccounts(true)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
