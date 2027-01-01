@@ -188,6 +188,10 @@ export const App: React.FC = () => {
     return window.gitpulse.onMRsUpdated((data) => {
       setMergeRequests(data.mergeRequests);
       setNotifications(data.notifications);
+      setSelectedMR((prev) => {
+        if (!prev) return prev;
+        return data.mergeRequests.find((m) => m.key === prev.key) ?? prev;
+      });
     });
   }, [loadRepo]);
 
@@ -611,6 +615,7 @@ export const App: React.FC = () => {
             if (found) {
               setSelectedMR(found);
               setInspectorMode('mr');
+              setInspectorOpen(true);
             }
           }}
           onClose={() => setShowNotifications(false)}

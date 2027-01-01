@@ -61,11 +61,14 @@ interface GitLabApprovalsRaw {
   approved_by?: Array<{ user: GitLabUserRaw }>;
 }
 
-function mapUser(raw: GitLabUserRaw): ProviderUser {
+function mapUser(raw?: GitLabUserRaw | null): ProviderUser {
+  if (!raw) {
+    return { id: 'ghost', username: 'ghost', name: 'Deleted User' };
+  }
   return {
     id: String(raw.id),
-    username: raw.username,
-    name: raw.name,
+    username: raw.username ?? 'unknown',
+    name: raw.name ?? raw.username ?? 'Unknown',
     avatarUrl: raw.avatar_url,
   };
 }
@@ -317,28 +320,37 @@ export class GitLabProvider implements GitProvider {
 
   async listComments(projectId: string, iid: number): Promise<MergeRequestComment[]> {
     const pid = encodeURIComponent(projectId);
-    const discussions = await this.request<
-      Array<{
-        id: string;
-        individual_note: boolean;
-        notes: Array<{
-          id: number;
-          author: GitLabUserRaw;
-          body: string;
-          created_at: string;
-          system: boolean;
-          resolvable?: boolean;
-          resolved?: boolean;
-          resolved_by?: GitLabUserRaw | null;
-          position?: {
-            new_path?: string;
-            old_path?: string;
-            new_line?: number | null;
-            old_line?: number | null;
-          } | null;
-        }>;
-      }>
-    >(`/projects/${pid}/merge_requests/${iid}/discussions?per_page=100`);
+    type RawDiscussion = {
+      id: string;
+      individual_note: boolean;
+      notes: Array<{
+        id: number;
+        author?: GitLabUserRaw | null;
+        body: string;
+        created_at: string;
+        system: boolean;
+        resolvable?: boolean;
+        resolved?: boolean;
+        resolved_by?: GitLabUserRaw | null;
+        position?: {
+          new_path?: string;
+          old_path?: string;
+          new_line?: number | null;
+          old_line?: number | null;
+        } | null;
+      }>;
+    };
+
+    const discussions: RawDiscussion[] = [];
+    for (let page = 1; page <= 5; page++) {
+      const pageQuery = page === 1 ? '' : `&page=${page}`;
+      const batch = await this.request<RawDiscussion[]>(
+        `/projects/${pid}/merge_requests/${iid}/discussions?per_page=100${pageQuery}`,
+      );
+      if (!Array.isArray(batch)) break;
+      discussions.push(...batch);
+      if (batch.length < 100) break;
+    }
 
     const comments: MergeRequestComment[] = [];
     for (const d of discussions) {
@@ -356,12 +368,12 @@ export class GitLabProvider implements GitProvider {
         comments.push({
           id: String(n.id),
           author: mapUser(n.author),
-          body: n.body,
+          body: n.body ?? '',
           createdAt: n.created_at,
           system: n.system,
           filePath: n.position?.new_path ?? n.position?.old_path ?? undefined,
           line: n.position?.new_line ?? n.position?.old_line ?? undefined,
-          isBot: Boolean(n.author.bot) || n.author.username.endsWith('[bot]'),
+          isBot: Boolean(n.author?.bot) || Boolean(n.author?.username?.endsWith('[bot]')),
           kind: n.position ? ('inline' as const) : ('comment' as const),
           threadId: d.id,
           resolvable: threadResolvable,

@@ -56,7 +56,10 @@ interface GitHubReviewRaw {
   submitted_at: string;
 }
 
-function mapUser(raw: GitHubUserRaw): ProviderUser {
+function mapUser(raw?: GitHubUserRaw | null): ProviderUser {
+  if (!raw) {
+    return { id: 'ghost', username: 'ghost', name: 'Deleted User' };
+  }
   return {
     id: raw.login,
     username: raw.login,

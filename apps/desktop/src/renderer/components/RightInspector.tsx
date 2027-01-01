@@ -41,6 +41,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   // MR state
   const [comments, setComments] = useState<MergeRequestComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
   const [newComment, setNewComment] = useState('');
   const [memberQuery, setMemberQuery] = useState('');
   const [memberResults, setMemberResults] = useState<ProviderUser[]>([]);
@@ -59,54 +60,33 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     };
   }, []);
 
+  const fetchComments = async (mr: MergeRequest, isCancelled?: () => boolean) => {
+    setCommentsLoading(true);
+    setCommentsError(null);
+    try {
+      const list = await window.gitpulse.listComments(mr.accountId, mr.projectId, mr.iid);
+      if (!isCancelled?.()) setComments(list);
+    } catch (err) {
+      if (!isCancelled?.()) {
+        setComments([]);
+        setCommentsError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (!isCancelled?.()) setCommentsLoading(false);
+    }
+  };
+
   useEffect(() => {
     setCopiedLink(false);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
     }
-    const handleToggleResolveThread = async (threadId: string, nextResolved: boolean) => {
-    if (!selectedMR) return;
-    setResolvingThreadId(threadId);
-    setActionError(null);
-    const prevComments = comments;
-    setComments((prev) =>
-      prev.map((c) => (c.threadId === threadId ? { ...c, resolved: nextResolved } : c)),
-    );
-    try {
-      await window.gitpulse.resolveThread(
-        selectedMR.accountId,
-        selectedMR.projectId,
-        selectedMR.iid,
-        threadId,
-        nextResolved,
-      );
-      const data = await window.gitpulse.pollMRsNow();
-      const fresh = data.mergeRequests.find((m) => m.key === selectedMR.key);
-      if (fresh) onMRUpdated(fresh);
-    } catch (err) {
-      setComments(prevComments);
-      setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setResolvingThreadId(null);
-    }
-  };
 
-  if (mode === 'mr' && selectedMR) {
+    if (mode === 'mr' && selectedMR) {
       let cancelled = false;
-      setCommentsLoading(true);
       setActionError(null);
-      window.gitpulse
-        .listComments(selectedMR.accountId, selectedMR.projectId, selectedMR.iid)
-        .then((list) => {
-          if (!cancelled) setComments(list);
-        })
-        .catch(() => {
-          if (!cancelled) setComments([]);
-        })
-        .finally(() => {
-          if (!cancelled) setCommentsLoading(false);
-        });
+      void fetchComments(selectedMR, () => cancelled);
       setShowTagger(false);
       setMemberQuery('');
       setMemberResults([]);
@@ -114,7 +94,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         cancelled = true;
       };
     }
-  }, [mode, selectedMR?.key]);
+  }, [mode, selectedMR?.key, selectedMR?.commentCount, selectedMR?.updatedAt]);
 
   const handleSelectFile = async (f: GitStatusFile) => {
     if (!repo) return;
@@ -632,6 +612,27 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
                 {commentsLoading ? (
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading comments...</div>
+                ) : commentsError ? (
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--danger, #f87171)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <span>Failed to load comments: {commentsError}</span>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ fontSize: 11, padding: '2px 8px', flexShrink: 0 }}
+                      onClick={() => selectedMR && void fetchComments(selectedMR)}
+                    >
+                      Retry
+                    </button>
+                  </div>
                 ) : threads.length === 0 ? (
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No comments yet.</div>
                 ) : (

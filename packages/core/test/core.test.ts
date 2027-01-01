@@ -214,6 +214,72 @@ describe('GitLabProvider discussions & thread resolution', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('paginates discussions past 100 entries and handles null/deleted note authors', async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (!url.includes('&page=')) {
+        const page1 = Array.from({ length: 100 }, (_, i) => ({
+          id: `sys-${i}`,
+          individual_note: true,
+          notes: [
+            {
+              id: i + 1,
+              author: null,
+              body: 'added 1 commit',
+              created_at: '2026-01-01T00:00:00Z',
+              system: true,
+            },
+          ],
+        }));
+        return new Response(JSON.stringify(page1), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response(
+        JSON.stringify([
+          {
+            id: 'disc-page2',
+            individual_note: true,
+            notes: [
+              {
+                id: 999,
+                author: null,
+                body: 'Comment from deleted user on page 2',
+                created_at: '2026-01-02T00:00:00Z',
+                system: false,
+              },
+            ],
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const provider = new GitLabProvider({
+        id: 'acc-gl',
+        name: 'GitLab',
+        provider: 'gitlab',
+        baseUrl: 'https://gitlab.example.com',
+        token: 'tok-test',
+      });
+
+      const comments = await provider.listComments('10', 42);
+      expect(requestedUrls).toHaveLength(2);
+      expect(comments).toHaveLength(1);
+      expect(comments[0].author.username).toBe('ghost');
+      expect(comments[0].body).toBe('Comment from deleted user on page 2');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe('AccountMRPollCache', () => {
