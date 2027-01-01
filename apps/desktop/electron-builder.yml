@@ -8,6 +8,7 @@ files:
   - build/icon.png
   - package.json
 linux:
+  executableName: gitpulse
   icon: build/icon.png
   target:
     - AppImage
