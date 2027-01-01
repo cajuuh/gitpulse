@@ -124,3 +124,34 @@ export function resolveVersionForSha(
   }
   return { version: sha ? sha.slice(0, 8) : ref || 'unknown' };
 }
+
+/**
+ * Deduplicates and ranks project members by match relevance for typeahead search.
+ */
+export function rankMemberMatches(users: ProviderUser[], query?: string): ProviderUser[] {
+  const unique = new Map<string, ProviderUser>();
+  for (const u of users) {
+    if (!unique.has(u.id)) unique.set(u.id, u);
+  }
+  const deduped = Array.from(unique.values());
+  const q = query?.trim().toLowerCase() ?? '';
+  if (!q) {
+    return deduped.sort((a, b) => a.name.localeCompare(b.name) || a.username.localeCompare(b.username));
+  }
+
+  const score = (u: ProviderUser): number => {
+    const name = u.name.toLowerCase();
+    const username = u.username.toLowerCase();
+    if (username === q || name === q) return 0;
+    if (name.startsWith(q) || username.startsWith(q)) return 1;
+    if (name.split(/\s+/).some((part) => part.startsWith(q))) return 2;
+    if (name.includes(q) || username.includes(q)) return 3;
+    return 4;
+  };
+
+  return deduped.sort((a, b) => {
+    const diff = score(a) - score(b);
+    if (diff !== 0) return diff;
+    return a.name.localeCompare(b.name) || a.username.localeCompare(b.username);
+  });
+}

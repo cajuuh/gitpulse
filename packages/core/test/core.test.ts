@@ -3,7 +3,7 @@ import { NotificationEngine } from '../src/notifications/engine.js';
 import { AccountMRPollCache } from '../src/notifications/poll-cache.js';
 import { buildCommitGraph } from '../src/graph/layout.js';
 import { GitLabProvider } from '../src/providers/gitlab.js';
-import { classifyEnvironmentTier, parseRemoteUrl, resolveVersionForSha } from '../src/providers/types.js';
+import { classifyEnvironmentTier, parseRemoteUrl, rankMemberMatches, resolveVersionForSha } from '../src/providers/types.js';
 import { THEMES, getThemesByBase, resolveThemeId } from '../src/theme/index.js';
 import type { CommitNode, MergeRequest } from '../src/types/index.js';
 
@@ -586,5 +586,21 @@ describe('pipelines & environment version helpers', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('rankMemberMatches', () => {
+  it('ranks exact and prefix matches first and deduplicates repeated member IDs', () => {
+    const members = [
+      { id: '1', username: 'alice.smith', name: 'Alice Smith', avatarUrl: '' },
+      { id: '2', username: 'jdelucian', name: 'Jean Delucian', avatarUrl: '' },
+      { id: '3', username: 'john.lucian', name: 'John Lucian', avatarUrl: '' },
+      { id: '4', username: 'lucian.dev', name: 'Lucian Popescu', avatarUrl: '' },
+      { id: '4', username: 'lucian.dev', name: 'Lucian Popescu', avatarUrl: '' },
+      { id: '5', username: 'lucian', name: 'Lucian', avatarUrl: '' },
+    ];
+
+    const ranked = rankMemberMatches(members, 'lucian');
+    expect(ranked.map((m) => m.id)).toEqual(['5', '4', '3', '2', '1']);
   });
 });

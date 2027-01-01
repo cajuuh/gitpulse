@@ -15,6 +15,7 @@ import type {
 } from '../types/index.js';
 import {
   classifyEnvironmentTier,
+  rankMemberMatches,
   resolveVersionForSha,
   type GitProvider,
   type ListMergeRequestsOptions,
@@ -308,11 +309,14 @@ export class GitHubProvider implements GitProvider {
   }
 
   async listProjectMembers(projectId: string, query?: string): Promise<ProviderUser[]> {
-    const raw = await this.request<GitHubUserRaw[]>(`/repos/${projectId}/collaborators?per_page=50`);
+    const raw = await this.request<GitHubUserRaw[]>(`/repos/${projectId}/collaborators?per_page=100`);
     const users = raw.map(mapUser);
-    if (!query) return users;
-    const q = query.toLowerCase();
-    return users.filter((u) => u.username.toLowerCase().includes(q) || u.name.toLowerCase().includes(q));
+    const q = query?.trim().toLowerCase() ?? '';
+    if (!q) return rankMemberMatches(users);
+    const filtered = users.filter(
+      (u) => u.username.toLowerCase().includes(q) || u.name.toLowerCase().includes(q),
+    );
+    return rankMemberMatches(filtered, q);
   }
 
   async approveMergeRequest(projectId: string, iid: number): Promise<void> {

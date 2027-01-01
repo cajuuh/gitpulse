@@ -51,11 +51,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const memberSearchSeqRef = useRef(0);
+  const memberSearchTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+      }
+      if (memberSearchTimerRef.current !== null) {
+        window.clearTimeout(memberSearchTimerRef.current);
       }
     };
   }, []);
@@ -127,18 +132,39 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     onRefreshRepo();
   };
 
-  const searchMembers = async (q: string) => {
+  const searchMembers = (q: string) => {
     setMemberQuery(q);
+    if (memberSearchTimerRef.current !== null) {
+      window.clearTimeout(memberSearchTimerRef.current);
+      memberSearchTimerRef.current = null;
+    }
     if (!selectedMR) return;
-    try {
-      const list = await window.gitpulse.listProjectMembers(
-        selectedMR.accountId,
-        selectedMR.projectId,
-        q || undefined,
-      );
-      setMemberResults(list);
-    } catch {
-      setMemberResults([]);
+    const mr = selectedMR;
+    const seq = ++memberSearchSeqRef.current;
+    const trimmed = q.trim();
+    const run = async () => {
+      try {
+        const list = await window.gitpulse.listProjectMembers(
+          mr.accountId,
+          mr.projectId,
+          trimmed || undefined,
+        );
+        if (memberSearchSeqRef.current === seq) {
+          setMemberResults(list);
+        }
+      } catch {
+        if (memberSearchSeqRef.current === seq) {
+          setMemberResults([]);
+        }
+      }
+    };
+    if (!trimmed) {
+      void run();
+    } else {
+      memberSearchTimerRef.current = window.setTimeout(() => {
+        memberSearchTimerRef.current = null;
+        void run();
+      }, 180);
     }
   };
 
