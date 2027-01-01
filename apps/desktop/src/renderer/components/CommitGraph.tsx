@@ -89,6 +89,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
     const map = new Map<string, { mr: MergeRequest; approvers: MergeRequest['reviewers'] }>();
     const mrBySha = new Map<string, MergeRequest>();
     const mrByMergeSha = new Map<string, MergeRequest>();
+    const rowHashes = new Set(rows.map((r) => r.commit.hash));
     for (const mr of mergeRequests) {
       if (mr.headSha) mrBySha.set(mr.headSha, mr);
       if (mr.mergeCommitSha) mrByMergeSha.set(mr.mergeCommitSha, mr);
@@ -103,8 +104,11 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
     };
 
     for (const r of rows) {
-      // 1. Exact head SHA match (works for both open and merged MRs)
+      // 1. Exact head SHA match (open/merged) or squash/fast-forward merge commit match
       attach(r.commit.hash, mrBySha.get(r.commit.hash));
+      if (r.commit.parents.length < 2) {
+        attach(r.commit.hash, mrByMergeSha.get(r.commit.hash));
+      }
 
       // 2. Branch ref match (open MRs)
       for (const ref of r.commit.refs) {
@@ -112,7 +116,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
         attach(r.commit.hash, mrByBranch.get(cleanRef));
       }
 
-      // 3. Merge commit match: attach approvers to the merged branch tip (parents[1])
+      // 3. Merge commit match: attach approvers to merged branch tip (parents[1]) when visible, else merge commit
       if (r.commit.parents.length >= 2) {
         const mergeBranchMatch =
           r.commit.message.match(/^Merge branch '([^']+)'/) ??
@@ -122,7 +126,10 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
           mrByMergeSha.get(r.commit.hash) ??
           (branchName ? mrByBranch.get(branchName) : undefined);
         if (mr) {
-          attach(r.commit.parents[1], mr);
+          const targetHash = rowHashes.has(r.commit.parents[1])
+            ? r.commit.parents[1]
+            : r.commit.hash;
+          attach(targetHash, mr);
         }
       }
     }
@@ -272,7 +279,7 @@ export const CommitGraph: React.FC<CommitGraphProps> = ({
       <svg
         width={svgWidth}
         height={svgHeight}
-        style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}
+        style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none', zIndex: 1 }}
       >
         <defs>
           {visibleRows.map((row, idx) => {

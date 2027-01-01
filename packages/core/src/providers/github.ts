@@ -42,6 +42,7 @@ interface GitHubPRRaw {
   head: { ref: string; sha: string };
   base: { ref: string; repo?: { full_name: string } };
   requested_reviewers?: GitHubUserRaw[];
+  merge_commit_sha?: string | null;
   mergeable?: boolean | null;
   comments?: number;
   review_comments?: number;
@@ -194,6 +195,7 @@ export class GitHubProvider implements GitProvider {
       sourceBranch: raw.head.ref,
       targetBranch: raw.base.ref,
       headSha: raw.head.sha,
+      mergeCommitSha: raw.merge_commit_sha ?? undefined,
       webUrl: raw.html_url,
       author: mapUser(raw.user),
       reviewers,
