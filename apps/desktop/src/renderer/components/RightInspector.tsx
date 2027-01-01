@@ -77,6 +77,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   };
 
   useEffect(() => {
+    setComments([]);
+    setCommentsError(null);
+  }, [selectedMR?.key]);
+
+  useEffect(() => {
     setCopiedLink(false);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
@@ -591,6 +596,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                   <span className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <Icon name="message" size={11} /> Comments ({comments.length})
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '1px 5px', fontSize: 10, height: 18, marginLeft: 2 }}
+                      disabled={commentsLoading}
+                      onClick={() => selectedMR && void fetchComments(selectedMR)}
+                      title="Refresh comments"
+                    >
+                      <Icon name="refresh" size={10} />
+                    </button>
                   </span>
                   <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                     {botCount > 0 && (

@@ -104,6 +104,21 @@ export class GitHubProvider implements GitProvider {
     return (await res.json()) as T;
   }
 
+  private async requestAllPages<T>(path: string, maxPages = 20): Promise<T[]> {
+    const all: T[] = [];
+    const sep = path.includes('?') ? '&' : '?';
+
+    for (let page = 1; page <= maxPages; page++) {
+      const pagePath = page === 1 ? path : `${path}${sep}page=${page}`;
+      const batch = await this.request<T[]>(pagePath);
+      if (!Array.isArray(batch) || batch.length === 0) break;
+      all.push(...batch);
+      if (batch.length < 100) break;
+    }
+
+    return all;
+  }
+
   private async getCheckStatus(projectId: string, sha: string): Promise<PipelineStatus> {
     try {
       const data = await this.request<{
@@ -324,21 +339,19 @@ export class GitHubProvider implements GitProvider {
     const [owner, name] = projectId.split('/');
 
     const [issueComments, inlineComments, reviews, reviewThreads] = await Promise.all([
-      this.request<
-        Array<{ id: number; user: GitHubUserRaw; body: string; created_at: string }>
-      >(`/repos/${projectId}/issues/${iid}/comments?per_page=100`),
-      this.request<
-        Array<{
-          id: number;
-          user: GitHubUserRaw;
-          body: string;
-          path?: string;
-          line?: number | null;
-          original_line?: number | null;
-          created_at: string;
-        }>
-      >(`/repos/${projectId}/pulls/${iid}/comments?per_page=100`).catch(() => []),
-      this.request<GitHubReviewRaw[]>(
+      this.requestAllPages<{ id: number; user: GitHubUserRaw; body: string; created_at: string }>(
+        `/repos/${projectId}/issues/${iid}/comments?per_page=100`,
+      ),
+      this.requestAllPages<{
+        id: number;
+        user: GitHubUserRaw;
+        body: string;
+        path?: string;
+        line?: number | null;
+        original_line?: number | null;
+        created_at: string;
+      }>(`/repos/${projectId}/pulls/${iid}/comments?per_page=100`).catch(() => []),
+      this.requestAllPages<GitHubReviewRaw>(
         `/repos/${projectId}/pulls/${iid}/reviews?per_page=100`,
       ).catch(() => []),
       owner && name

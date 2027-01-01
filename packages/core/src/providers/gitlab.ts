@@ -108,7 +108,7 @@ export class GitLabProvider implements GitProvider {
     this.apiBase = withProto.endsWith('/api/v4') ? withProto : `${withProto}/api/v4`;
   }
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async requestRaw(path: string, init: RequestInit = {}): Promise<Response> {
     const url = `${this.apiBase}${path}`;
     let res: Response | undefined;
     let lastErr: unknown;
@@ -147,8 +147,39 @@ export class GitLabProvider implements GitProvider {
       const text = await res.text().catch(() => '');
       throw new Error(`GitLab API ${res.status} (${path}): ${text || res.statusText}`);
     }
+    return res;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const res = await this.requestRaw(path, init);
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
+  }
+
+  private async requestAllPages<T>(path: string, maxPages = 50): Promise<T[]> {
+    const all: T[] = [];
+    const sep = path.includes('?') ? '&' : '?';
+    let page = 1;
+
+    while (page <= maxPages) {
+      const pagePath = page === 1 ? path : `${path}${sep}page=${page}`;
+      const res = await this.requestRaw(pagePath);
+      const batch = (await res.json()) as T[];
+      if (!Array.isArray(batch) || batch.length === 0) break;
+      all.push(...batch);
+
+      const nextPageHeader = res.headers.get('x-next-page');
+      if (nextPageHeader !== null) {
+        const nextPage = Number.parseInt(nextPageHeader.trim(), 10);
+        if (!Number.isFinite(nextPage) || nextPage <= page) break;
+        page = nextPage;
+      } else {
+        if (batch.length < 100) break;
+        page += 1;
+      }
+    }
+
+    return all;
   }
 
   private async enrichMergeRequest(raw: GitLabMRRaw, projectPathHint?: string): Promise<MergeRequest> {
@@ -341,16 +372,9 @@ export class GitLabProvider implements GitProvider {
       }>;
     };
 
-    const discussions: RawDiscussion[] = [];
-    for (let page = 1; page <= 5; page++) {
-      const pageQuery = page === 1 ? '' : `&page=${page}`;
-      const batch = await this.request<RawDiscussion[]>(
-        `/projects/${pid}/merge_requests/${iid}/discussions?per_page=100${pageQuery}`,
-      );
-      if (!Array.isArray(batch)) break;
-      discussions.push(...batch);
-      if (batch.length < 100) break;
-    }
+    const discussions = await this.requestAllPages<RawDiscussion>(
+      `/projects/${pid}/merge_requests/${iid}/discussions?per_page=100`,
+    );
 
     const comments: MergeRequestComment[] = [];
     for (const d of discussions) {
