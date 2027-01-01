@@ -15,7 +15,7 @@ import { CommitGraph } from './components/CommitGraph.js';
 import { PipelinesView } from './components/PipelinesView.js';
 import { Sidebar } from './components/Sidebar.js';
 import { RightInspector } from './components/RightInspector.js';
-import { CreateMRModal, NotificationsModal, SettingsModal } from './components/Modals.js';
+import { AccountsModal, CreateMRModal, NotificationsModal, SettingsModal } from './components/Modals.js';
 
 export const App: React.FC = () => {
   const [config, setConfig] = useState<AppConfig>({
@@ -46,8 +46,10 @@ export const App: React.FC = () => {
   const [selectedMR, setSelectedMR] = useState<MergeRequest | null>(null);
 
   const [showCreateMR, setShowCreateMR] = useState(false);
+  const [showAccounts, setShowAccounts] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
 
   // Collapsible / resizable drawer layout state
@@ -170,6 +172,19 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleRefreshAll = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        repo ? loadRepo(repo.path) : Promise.resolve(),
+        window.gitpulse.pollMRsNow(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshing, repo, loadRepo]);
+
   useEffect(() => {
     void (async () => {
       const [cfg, accs, cached] = await Promise.all([
@@ -205,6 +220,21 @@ export const App: React.FC = () => {
   useEffect(() => {
     applyDesktopTheme(activeThemeId);
   }, [activeThemeId]);
+
+  useEffect(() => {
+    const syncActivity = () => {
+      document.body.classList.toggle('app-inactive', document.hidden || !document.hasFocus());
+    };
+    syncActivity();
+    window.addEventListener('blur', syncActivity);
+    window.addEventListener('focus', syncActivity);
+    document.addEventListener('visibilitychange', syncActivity);
+    return () => {
+      window.removeEventListener('blur', syncActivity);
+      window.removeEventListener('focus', syncActivity);
+      document.removeEventListener('visibilitychange', syncActivity);
+    };
+  }, []);
 
   useEffect(() => {
     if (config.themeMode !== 'system' && config.themeMode !== undefined) return;
@@ -374,13 +404,11 @@ export const App: React.FC = () => {
           </button>
           <button
             className="btn btn-icon"
-            onClick={() => {
-              if (repo) void loadRepo(repo.path);
-              void window.gitpulse.pollMRsNow();
-            }}
-            title="Refresh Repo & Poll MRs"
+            disabled={refreshing}
+            onClick={() => void handleRefreshAll()}
+            title={refreshing ? 'Refreshing Repo & Polling MRs...' : 'Refresh Repo & Poll MRs'}
           >
-            <Icon name="refresh" size={14} />
+            <Icon name="refresh" size={14} className={refreshing ? 'spin-icon-ccw' : ''} />
           </button>
           <button
             className="btn btn-icon"
@@ -414,25 +442,25 @@ export const App: React.FC = () => {
           </button>
           <button
             className="btn btn-icon"
-            onClick={() => setShowSettings(true)}
+            onClick={() => setShowAccounts(true)}
             title={
               accounts.length > 0
-                ? `Settings (${accounts.length} active PAT${accounts.length === 1 ? '' : 's'})`
-                : 'Settings (No PAT configured)'
+                ? `PAT Connected (${accounts.length} active account${accounts.length === 1 ? '' : 's'})`
+                : 'No PAT configured — click to connect'
             }
           >
-            <Icon name="settings" size={14} />
-            <span
-              style={{
-                position: 'absolute',
-                top: 4,
-                right: 4,
-                width: 6,
-                height: 6,
-                borderRadius: 99,
-                background: accounts.length > 0 ? 'var(--green)' : 'var(--amber)',
-              }}
+            <Icon
+              name={accounts.length > 0 ? 'plug-connected' : 'plug-connected-x'}
+              size={14}
+              style={{ color: accounts.length > 0 ? 'var(--green)' : 'var(--amber)' }}
             />
+          </button>
+          <button
+            className="btn btn-icon"
+            onClick={() => setShowSettings(true)}
+            title="Settings"
+          >
+            <Icon name="settings" size={14} />
           </button>
           <button
             className={`btn btn-icon ${inspectorOpen ? 'btn-primary' : ''}`}
@@ -533,7 +561,7 @@ export const App: React.FC = () => {
               repo={repo}
               accounts={accounts}
               mergeRequests={mergeRequests}
-              onOpenSettings={() => setShowSettings(true)}
+              onOpenSettings={() => setShowAccounts(true)}
               onStatusChange={setPipelineBadge}
             />
           )}
@@ -580,15 +608,12 @@ export const App: React.FC = () => {
         />
       )}
 
-      {showSettings && (
-        <SettingsModal
+      {showAccounts && (
+        <AccountsModal
           accounts={accounts}
-          config={config}
-          onSave={async (nextAccounts, nextConfig) => {
+          onSave={async (nextAccounts) => {
             const savedAccs = await window.gitpulse.saveAccounts(nextAccounts);
-            const savedCfg = await window.gitpulse.setConfig(nextConfig);
             setAccounts(savedAccs);
-            setConfig(savedCfg);
             if (savedAccs.length > 0) {
               setStatusBanner({
                 type: 'success',
@@ -596,8 +621,21 @@ export const App: React.FC = () => {
               });
               void window.gitpulse.pollMRsNow();
             } else {
-              setStatusBanner({ type: 'success', text: 'Settings saved (no active PATs).' });
+              setStatusBanner({ type: 'success', text: 'Accounts saved (no active PATs).' });
             }
+            window.setTimeout(() => setStatusBanner((cur) => (cur?.type === 'success' ? null : cur)), 4000);
+          }}
+          onClose={() => setShowAccounts(false)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          config={config}
+          onSave={async (nextConfig) => {
+            const savedCfg = await window.gitpulse.setConfig(nextConfig);
+            setConfig(savedCfg);
+            setStatusBanner({ type: 'success', text: 'Settings saved.' });
             window.setTimeout(() => setStatusBanner((cur) => (cur?.type === 'success' ? null : cur)), 4000);
           }}
           onClose={() => setShowSettings(false)}
@@ -652,7 +690,7 @@ export const App: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <span>{repo ? `${repo.statusFiles.length} changes` : ''}</span>
           <span
-            onClick={() => setShowSettings(true)}
+            onClick={() => setShowAccounts(true)}
             style={{
               display: 'inline-flex',
               alignItems: 'center',

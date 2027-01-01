@@ -15,6 +15,7 @@ import type {
 } from '../types/index.js';
 import {
   classifyEnvironmentTier,
+  rankMemberMatches,
   resolveVersionForSha,
   type GitProvider,
   type ListMergeRequestsOptions,
@@ -41,6 +42,7 @@ interface GitHubPRRaw {
   head: { ref: string; sha: string };
   base: { ref: string; repo?: { full_name: string } };
   requested_reviewers?: GitHubUserRaw[];
+  merge_commit_sha?: string | null;
   mergeable?: boolean | null;
   comments?: number;
   review_comments?: number;
@@ -102,6 +104,21 @@ export class GitHubProvider implements GitProvider {
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
+  }
+
+  private async requestAllPages<T>(path: string, maxPages = 20): Promise<T[]> {
+    const all: T[] = [];
+    const sep = path.includes('?') ? '&' : '?';
+
+    for (let page = 1; page <= maxPages; page++) {
+      const pagePath = page === 1 ? path : `${path}${sep}page=${page}`;
+      const batch = await this.request<T[]>(pagePath);
+      if (!Array.isArray(batch) || batch.length === 0) break;
+      all.push(...batch);
+      if (batch.length < 100) break;
+    }
+
+    return all;
   }
 
   private async getCheckStatus(projectId: string, sha: string): Promise<PipelineStatus> {
@@ -178,6 +195,7 @@ export class GitHubProvider implements GitProvider {
       sourceBranch: raw.head.ref,
       targetBranch: raw.base.ref,
       headSha: raw.head.sha,
+      mergeCommitSha: raw.merge_commit_sha ?? undefined,
       webUrl: raw.html_url,
       author: mapUser(raw.user),
       reviewers,
@@ -293,11 +311,14 @@ export class GitHubProvider implements GitProvider {
   }
 
   async listProjectMembers(projectId: string, query?: string): Promise<ProviderUser[]> {
-    const raw = await this.request<GitHubUserRaw[]>(`/repos/${projectId}/collaborators?per_page=50`);
+    const raw = await this.request<GitHubUserRaw[]>(`/repos/${projectId}/collaborators?per_page=100`);
     const users = raw.map(mapUser);
-    if (!query) return users;
-    const q = query.toLowerCase();
-    return users.filter((u) => u.username.toLowerCase().includes(q) || u.name.toLowerCase().includes(q));
+    const q = query?.trim().toLowerCase() ?? '';
+    if (!q) return rankMemberMatches(users);
+    const filtered = users.filter(
+      (u) => u.username.toLowerCase().includes(q) || u.name.toLowerCase().includes(q),
+    );
+    return rankMemberMatches(filtered, q);
   }
 
   async approveMergeRequest(projectId: string, iid: number): Promise<void> {
@@ -324,21 +345,19 @@ export class GitHubProvider implements GitProvider {
     const [owner, name] = projectId.split('/');
 
     const [issueComments, inlineComments, reviews, reviewThreads] = await Promise.all([
-      this.request<
-        Array<{ id: number; user: GitHubUserRaw; body: string; created_at: string }>
-      >(`/repos/${projectId}/issues/${iid}/comments?per_page=100`),
-      this.request<
-        Array<{
-          id: number;
-          user: GitHubUserRaw;
-          body: string;
-          path?: string;
-          line?: number | null;
-          original_line?: number | null;
-          created_at: string;
-        }>
-      >(`/repos/${projectId}/pulls/${iid}/comments?per_page=100`).catch(() => []),
-      this.request<GitHubReviewRaw[]>(
+      this.requestAllPages<{ id: number; user: GitHubUserRaw; body: string; created_at: string }>(
+        `/repos/${projectId}/issues/${iid}/comments?per_page=100`,
+      ),
+      this.requestAllPages<{
+        id: number;
+        user: GitHubUserRaw;
+        body: string;
+        path?: string;
+        line?: number | null;
+        original_line?: number | null;
+        created_at: string;
+      }>(`/repos/${projectId}/pulls/${iid}/comments?per_page=100`).catch(() => []),
+      this.requestAllPages<GitHubReviewRaw>(
         `/repos/${projectId}/pulls/${iid}/reviews?per_page=100`,
       ).catch(() => []),
       owner && name

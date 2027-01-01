@@ -51,6 +51,8 @@ export type IconName =
   | 'minus'
   | 'moon'
   | 'player-play'
+  | 'plug-connected'
+  | 'plug-connected-x'
   | 'plus'
   | 'refresh'
   | 'robot'

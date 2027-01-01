@@ -150,14 +150,12 @@ export const CreateMRModal: React.FC<{
   );
 };
 
-export const SettingsModal: React.FC<{
+export const AccountsModal: React.FC<{
   accounts: AccountConfig[];
-  config: AppConfig;
-  onSave: (accounts: AccountConfig[], config: AppConfig) => Promise<void>;
+  onSave: (accounts: AccountConfig[]) => Promise<void>;
   onClose: () => void;
-}> = ({ accounts: initialAccounts, config: initialConfig, onSave, onClose }) => {
+}> = ({ accounts: initialAccounts, onSave, onClose }) => {
   const [accounts, setAccounts] = useState<AccountConfig[]>(initialAccounts);
-  const [config, setConfig] = useState<AppConfig>(initialConfig);
   const [provider, setProvider] = useState<ProviderType>('gitlab');
   const [name, setName] = useState('');
   const [baseUrl, setBaseUrl] = useState('https://gitlab.com');
@@ -189,17 +187,12 @@ export const SettingsModal: React.FC<{
     });
   };
 
-  const handleClose = () => {
-    window.gitpulse.setZoomFactor(initialConfig.uiScale ?? 1.1);
-    onClose();
-  };
-
   return (
-    <div className="modal-backdrop" onClick={handleClose}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <span>Accounts & Lightweight Settings</span>
-          <span style={{ cursor: 'pointer', display: 'inline-flex' }} onClick={handleClose}>
+          <span>Connected Accounts (PAT)</span>
+          <span style={{ cursor: 'pointer', display: 'inline-flex' }} onClick={onClose}>
             <Icon name="x" size={16} />
           </span>
         </div>
@@ -297,7 +290,45 @@ export const SettingsModal: React.FC<{
             <button className="btn" onClick={addAccount}><Icon name="plus" size={13} /> Add</button>
           </div>
 
-          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <button
+            className="btn btn-primary"
+            style={{ justifyContent: 'center' }}
+            onClick={async () => {
+              await onSave(accounts);
+              onClose();
+            }}
+          >
+            Save Accounts
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const SettingsModal: React.FC<{
+  config: AppConfig;
+  onSave: (config: AppConfig) => Promise<void>;
+  onClose: () => void;
+}> = ({ config: initialConfig, onSave, onClose }) => {
+  const [config, setConfig] = useState<AppConfig>(initialConfig);
+
+  const handleClose = () => {
+    window.gitpulse.setZoomFactor(initialConfig.uiScale ?? 1.1);
+    onClose();
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={handleClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <span>Settings</span>
+          <span style={{ cursor: 'pointer', display: 'inline-flex' }} onClick={handleClose}>
+            <Icon name="x" size={16} />
+          </span>
+        </div>
+        <div className="modal-body">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontWeight: 600, fontSize: 12 }}>Appearance & Theme (gitmoire)</div>
             <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12 }}>
               <span>Theme Mode</span>
@@ -464,7 +495,7 @@ export const SettingsModal: React.FC<{
             className="btn btn-primary"
             style={{ justifyContent: 'center' }}
             onClick={async () => {
-              await onSave(accounts, config);
+              await onSave(config);
               onClose();
             }}
           >

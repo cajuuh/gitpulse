@@ -3,7 +3,7 @@ import { NotificationEngine } from '../src/notifications/engine.js';
 import { AccountMRPollCache } from '../src/notifications/poll-cache.js';
 import { buildCommitGraph } from '../src/graph/layout.js';
 import { GitLabProvider } from '../src/providers/gitlab.js';
-import { classifyEnvironmentTier, parseRemoteUrl, resolveVersionForSha } from '../src/providers/types.js';
+import { classifyEnvironmentTier, parseRemoteUrl, rankMemberMatches, resolveVersionForSha } from '../src/providers/types.js';
 import { THEMES, getThemesByBase, resolveThemeId } from '../src/theme/index.js';
 import type { CommitNode, MergeRequest } from '../src/types/index.js';
 
@@ -280,6 +280,83 @@ describe('GitLabProvider discussions & thread resolution', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('paginates discussions past 5 pages (500+ discussions) and respects x-next-page', async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedPages: number[] = [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const match = url.match(/[?&]page=(\d+)/);
+      const page = match ? Number(match[1]) : 1;
+      requestedPages.push(page);
+
+      if (page <= 5) {
+        const systemBatch = Array.from({ length: 100 }, (_, i) => ({
+          id: `sys-${page}-${i}`,
+          individual_note: true,
+          notes: [
+            {
+              id: page * 1000 + i,
+              author: { id: 1, username: 'alice', name: 'Alice', avatar_url: '' },
+              body: 'added 1 commit',
+              created_at: '2026-01-01T00:00:00Z',
+              system: true,
+            },
+          ],
+        }));
+        return new Response(JSON.stringify(systemBatch), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-next-page': String(page + 1),
+          },
+        });
+      }
+
+      return new Response(
+        JSON.stringify([
+          {
+            id: 'disc-page6',
+            individual_note: true,
+            notes: [
+              {
+                id: 6001,
+                author: { id: 2, username: 'bob', name: 'Bob', avatar_url: '' },
+                body: 'Latest review comment on page 6',
+                created_at: '2026-01-03T00:00:00Z',
+                system: false,
+              },
+            ],
+          },
+        ]),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-next-page': '',
+          },
+        },
+      );
+    }) as typeof fetch;
+
+    try {
+      const provider = new GitLabProvider({
+        id: 'acc-gl',
+        name: 'GitLab',
+        provider: 'gitlab',
+        baseUrl: 'https://gitlab.example.com',
+        token: 'tok-test',
+      });
+
+      const comments = await provider.listComments('10', 42);
+      expect(requestedPages).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(comments).toHaveLength(1);
+      expect(comments[0].body).toBe('Latest review comment on page 6');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe('AccountMRPollCache', () => {
@@ -509,5 +586,21 @@ describe('pipelines & environment version helpers', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('rankMemberMatches', () => {
+  it('ranks exact and prefix matches first and deduplicates repeated member IDs', () => {
+    const members = [
+      { id: '1', username: 'alice.smith', name: 'Alice Smith', avatarUrl: '' },
+      { id: '2', username: 'jdelucian', name: 'Jean Delucian', avatarUrl: '' },
+      { id: '3', username: 'john.lucian', name: 'John Lucian', avatarUrl: '' },
+      { id: '4', username: 'lucian.dev', name: 'Lucian Popescu', avatarUrl: '' },
+      { id: '4', username: 'lucian.dev', name: 'Lucian Popescu', avatarUrl: '' },
+      { id: '5', username: 'lucian', name: 'Lucian', avatarUrl: '' },
+    ];
+
+    const ranked = rankMemberMatches(members, 'lucian');
+    expect(ranked.map((m) => m.id)).toEqual(['5', '4', '3', '2', '1']);
   });
 });

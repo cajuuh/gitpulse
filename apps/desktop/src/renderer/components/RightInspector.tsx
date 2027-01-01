@@ -42,6 +42,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [comments, setComments] = useState<MergeRequestComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentsSort, setCommentsSort] = useState<'oldest' | 'newest'>(() => {
+    try {
+      return localStorage.getItem('gitpulse.commentsSort') === 'newest' ? 'newest' : 'oldest';
+    } catch {
+      return 'oldest';
+    }
+  });
   const [newComment, setNewComment] = useState('');
   const [memberQuery, setMemberQuery] = useState('');
   const [memberResults, setMemberResults] = useState<ProviderUser[]>([]);
@@ -51,11 +58,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const memberSearchSeqRef = useRef(0);
+  const memberSearchTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+      }
+      if (memberSearchTimerRef.current !== null) {
+        window.clearTimeout(memberSearchTimerRef.current);
       }
     };
   }, []);
@@ -75,6 +87,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       if (!isCancelled?.()) setCommentsLoading(false);
     }
   };
+
+  useEffect(() => {
+    setComments([]);
+    setCommentsError(null);
+  }, [selectedMR?.key]);
 
   useEffect(() => {
     setCopiedLink(false);
@@ -122,18 +139,39 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     onRefreshRepo();
   };
 
-  const searchMembers = async (q: string) => {
+  const searchMembers = (q: string) => {
     setMemberQuery(q);
+    if (memberSearchTimerRef.current !== null) {
+      window.clearTimeout(memberSearchTimerRef.current);
+      memberSearchTimerRef.current = null;
+    }
     if (!selectedMR) return;
-    try {
-      const list = await window.gitpulse.listProjectMembers(
-        selectedMR.accountId,
-        selectedMR.projectId,
-        q || undefined,
-      );
-      setMemberResults(list);
-    } catch {
-      setMemberResults([]);
+    const mr = selectedMR;
+    const seq = ++memberSearchSeqRef.current;
+    const trimmed = q.trim();
+    const run = async () => {
+      try {
+        const list = await window.gitpulse.listProjectMembers(
+          mr.accountId,
+          mr.projectId,
+          trimmed || undefined,
+        );
+        if (memberSearchSeqRef.current === seq) {
+          setMemberResults(list);
+        }
+      } catch {
+        if (memberSearchSeqRef.current === seq) {
+          setMemberResults([]);
+        }
+      }
+    };
+    if (!trimmed) {
+      void run();
+    } else {
+      memberSearchTimerRef.current = window.setTimeout(() => {
+        memberSearchTimerRef.current = null;
+        void run();
+      }, 180);
     }
   };
 
@@ -573,6 +611,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             const botCount = comments.filter((c) => c.isBot).length;
             const unresolvedCount = threads.filter((t) => t.resolvable && t.resolved === false).length;
             const resolvedCount = threads.filter((t) => t.resolvable && t.resolved === true).length;
+            const orderedThreads =
+              commentsSort === 'newest'
+                ? [...threads].sort((a, b) => {
+                    const latestA = Math.max(...a.comments.map((c) => Date.parse(c.createdAt) || 0));
+                    const latestB = Math.max(...b.comments.map((c) => Date.parse(c.createdAt) || 0));
+                    return latestB - latestA;
+                  })
+                : threads;
             const formatCommentTime = (iso: string) => {
               const ms = Date.now() - new Date(iso).getTime();
               if (Number.isNaN(ms)) return '';
@@ -591,6 +637,38 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
                   <span className="section-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <Icon name="message" size={11} /> Comments ({comments.length})
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '1px 5px', fontSize: 10, height: 18, marginLeft: 2 }}
+                      disabled={commentsLoading}
+                      onClick={() => selectedMR && void fetchComments(selectedMR)}
+                      title="Refresh comments"
+                    >
+                      <Icon name="refresh" size={10} className={commentsLoading ? 'spin-icon-ccw' : ''} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${commentsSort === 'newest' ? 'btn-primary' : ''}`}
+                      style={{ padding: '1px 6px', fontSize: 10, height: 18, gap: 3 }}
+                      onClick={() => {
+                        const next = commentsSort === 'newest' ? 'oldest' : 'newest';
+                        setCommentsSort(next);
+                        try {
+                          localStorage.setItem('gitpulse.commentsSort', next);
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                      title={
+                        commentsSort === 'newest'
+                          ? 'Showing newest comments first — click for oldest first'
+                          : 'Showing oldest comments first — click for newest first'
+                      }
+                    >
+                      <Icon name={commentsSort === 'newest' ? 'chevron-down' : 'chevron-up'} size={10} />
+                      <span>{commentsSort === 'newest' ? 'Newest' : 'Oldest'}</span>
+                    </button>
                   </span>
                   <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                     {botCount > 0 && (
@@ -633,10 +711,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       Retry
                     </button>
                   </div>
-                ) : threads.length === 0 ? (
+                ) : orderedThreads.length === 0 ? (
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No comments yet.</div>
                 ) : (
-                  threads.map((thread) => {
+                  orderedThreads.map((thread) => {
                     const isResolved = thread.resolved === true;
                     const isResolving = Boolean(thread.threadId && resolvingThreadId === thread.threadId);
                     return (
