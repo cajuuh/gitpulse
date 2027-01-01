@@ -42,6 +42,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const [comments, setComments] = useState<MergeRequestComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentsSort, setCommentsSort] = useState<'oldest' | 'newest'>(() => {
+    try {
+      return localStorage.getItem('gitpulse.commentsSort') === 'newest' ? 'newest' : 'oldest';
+    } catch {
+      return 'oldest';
+    }
+  });
   const [newComment, setNewComment] = useState('');
   const [memberQuery, setMemberQuery] = useState('');
   const [memberResults, setMemberResults] = useState<ProviderUser[]>([]);
@@ -604,6 +611,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             const botCount = comments.filter((c) => c.isBot).length;
             const unresolvedCount = threads.filter((t) => t.resolvable && t.resolved === false).length;
             const resolvedCount = threads.filter((t) => t.resolvable && t.resolved === true).length;
+            const orderedThreads =
+              commentsSort === 'newest'
+                ? [...threads].sort((a, b) => {
+                    const latestA = Math.max(...a.comments.map((c) => Date.parse(c.createdAt) || 0));
+                    const latestB = Math.max(...b.comments.map((c) => Date.parse(c.createdAt) || 0));
+                    return latestB - latestA;
+                  })
+                : threads;
             const formatCommentTime = (iso: string) => {
               const ms = Date.now() - new Date(iso).getTime();
               if (Number.isNaN(ms)) return '';
@@ -631,6 +646,28 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       title="Refresh comments"
                     >
                       <Icon name="refresh" size={10} className={commentsLoading ? 'spin-icon-ccw' : ''} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${commentsSort === 'newest' ? 'btn-primary' : ''}`}
+                      style={{ padding: '1px 6px', fontSize: 10, height: 18, gap: 3 }}
+                      onClick={() => {
+                        const next = commentsSort === 'newest' ? 'oldest' : 'newest';
+                        setCommentsSort(next);
+                        try {
+                          localStorage.setItem('gitpulse.commentsSort', next);
+                        } catch {
+                          // ignore storage errors
+                        }
+                      }}
+                      title={
+                        commentsSort === 'newest'
+                          ? 'Showing newest comments first — click for oldest first'
+                          : 'Showing oldest comments first — click for newest first'
+                      }
+                    >
+                      <Icon name={commentsSort === 'newest' ? 'chevron-down' : 'chevron-up'} size={10} />
+                      <span>{commentsSort === 'newest' ? 'Newest' : 'Oldest'}</span>
                     </button>
                   </span>
                   <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
@@ -674,10 +711,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       Retry
                     </button>
                   </div>
-                ) : threads.length === 0 ? (
+                ) : orderedThreads.length === 0 ? (
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No comments yet.</div>
                 ) : (
-                  threads.map((thread) => {
+                  orderedThreads.map((thread) => {
                     const isResolved = thread.resolved === true;
                     const isResolving = Boolean(thread.threadId && resolvingThreadId === thread.threadId);
                     return (
